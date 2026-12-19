@@ -1,6 +1,12 @@
 // 自动寻路：调整视野朝目标前进，分别用于追踪 NPC 对话与追踪地图图标。
 // 依赖：log / file / RecognitionObject / captureGameRegion / keyPress / keyDown / keyUp / moveMouseBy / middleButtonClick / sleep。
 
+// `Icon/` 目录没有 Question/Task 的模板，改用 Commission 目录下已有的素材
+const ICON_TEMPLATE_PATH_OVERRIDES = {
+  Question: ["Data/RecognitionObject/Commission/IconQuestionCommission.png"],
+  Task: ["Data/RecognitionObject/Commission/IconTaskCommission.png"],
+};
+
 // 前进一小步（W + 两次空格），供追踪对话与追踪图标复用
 async function advanceStep() {
   keyDown("w");
@@ -16,7 +22,7 @@ async function advanceStep() {
 /**
  * 自动导航到 NPC 对话位置：按图标类型选取识别对象，调整视野并前进直到到达。
  * @param {string} [npcName=""] 目标 NPC 名称，用于到达判定
- * @param {string} [iconType=""] 图标类型（Bigmap / Question，其它按任务图标）
+ * @param {string} [iconType=""] 图标类型（Bigmap / Question，其它按任务图标）；未指定时同时尝试 Bigmap 与 Task 模板
  * @returns {Promise<void>}
  * @throws {Error} 前进或视野调整超时时抛出
  */
@@ -28,30 +34,46 @@ export async function autoNavigateToTalk(npcName = "", iconType = "") {
     // 根据图标类型选择不同的识别对象
     // 图标类型大小写不敏感，兼容 "bigmap"/"Bigmap"/"question" 等写法
     const normalizedIconType = String(iconType || "").toLowerCase();
-    let boxIconRo;
+    let boxIconRos;
     if (normalizedIconType === "bigmap") {
-      boxIconRo = RecognitionObject.TemplateMatch(
+      boxIconRos = [RecognitionObject.TemplateMatch(
         file.ReadImageMatSync(
           "Data/RecognitionObject/Commission/IconBigmapCommission.jpg"
         )
-      );
+      )];
       log.info("使用大地图图标");
     }
     else if (normalizedIconType === "question") {
-      boxIconRo = RecognitionObject.TemplateMatch(
+      boxIconRos = [RecognitionObject.TemplateMatch(
         file.ReadImageMatSync(
           "Data/RecognitionObject/Commission/IconQuestionCommission.png"
         )
-      );
+      )];
       log.info("使用问号任务图标");
+    }
+    else if (normalizedIconType === "") {
+      // 未指定：README 默认 Bigmap 而旧版实际落在 Task，两种模板都尝试以兼容两类流程
+      boxIconRos = [
+        RecognitionObject.TemplateMatch(
+          file.ReadImageMatSync(
+            "Data/RecognitionObject/Commission/IconBigmapCommission.jpg"
+          )
+        ),
+        RecognitionObject.TemplateMatch(
+          file.ReadImageMatSync(
+            "Data/RecognitionObject/Commission/IconTaskCommission.png"
+          )
+        ),
+      ];
+      log.info("未指定图标类型，同时使用大地图与任务图标");
     }
     else {
       // 默认使用任务图标
-      boxIconRo = RecognitionObject.TemplateMatch(
+      boxIconRos = [RecognitionObject.TemplateMatch(
         file.ReadImageMatSync(
           "Data/RecognitionObject/Commission/IconTaskCommission.png"
         )
-      );
+      )];
       log.info("使用任务图标");
     }
 
@@ -84,9 +106,16 @@ export async function autoNavigateToTalk(npcName = "", iconType = "") {
       for (let i = 0; i < 100; i++) {
         const adjustRegion = captureGameRegion();
         try {
-          let iconRes = adjustRegion.Find(boxIconRo);
+          let iconRes = null;
+          for (const boxIconRo of boxIconRos) {
+            const found = adjustRegion.Find(boxIconRo);
+            if (found && !found.isEmpty()) {
+              iconRes = found;
+              break;
+            }
+          }
           // 未识别到图标时 Find 返回空 Region(0,0,0,0)，先判空避免用 0 坐标乱调视角
-          if (!iconRes || iconRes.isEmpty()) {
+          if (!iconRes) {
             if (i > 50) throw new Error("视野调整超时");
             keyPress("V");
             await sleep(1000);
@@ -125,7 +154,7 @@ export async function autoNavigateToTalk(npcName = "", iconType = "") {
  * 追踪地图图标并前进，直到进入对话或连续多次未检测到图标。
  * @param {string} [iconType="Bigmap"] 图标类型，用于筛选模板图文件名
  * @returns {Promise<void>}
- * @throws {Error} 视野调整超时时抛出
+ * @throws {Error} 无可用模板、连续丢失图标或视野调整超时时抛出
  */
 export async function autoNavigateToIcon(iconType = "Bigmap") {
   try {
@@ -138,17 +167,19 @@ export async function autoNavigateToIcon(iconType = "Bigmap") {
     const _log = iconLogMap[iconType] ? iconLogMap[iconType] : iconType;
     log.info(`追踪图标：{logMsg}`, _log);
 
-    //读取所有图标路径并转为数组
-    let allIconPaths = file.readPathSync("Data/RecognitionObject/Icon/");
-    allIconPaths = Array.from(allIconPaths);
-
-    //筛选包含iconType的路径
-    const filteredPaths = allIconPaths.filter(path => {
-      const fileName = path.split(/[\\/]/).pop();
-      return fileName.includes(iconType);
-    });
+    //读取所有图标路径（Question/Task 用显式模板映射，Icon/ 下没有这两种模板）
+    let iconPaths;
+    if (ICON_TEMPLATE_PATH_OVERRIDES[iconType]) {
+      iconPaths = ICON_TEMPLATE_PATH_OVERRIDES[iconType];
+    } else {
+      const allIconPaths = Array.from(file.readPathSync("Data/RecognitionObject/Icon/"));
+      iconPaths = allIconPaths.filter(path => {
+        const fileName = path.split(/[\\/]/).pop();
+        return fileName.includes(iconType);
+      });
+    }
     //批量创建包含指定iconType图标的RO
-    const IconRos = filteredPaths.map(iconPath => {
+    const IconRos = iconPaths.map(iconPath => {
       let ro = RecognitionObject.TemplateMatch(
         //icon只会出现在这个范围，且避免识别到委托描述的Icon
         file.ReadImageMatSync(iconPath), 300, 100, 1300, 800
@@ -156,6 +187,10 @@ export async function autoNavigateToIcon(iconType = "Bigmap") {
       ro.Threshold = 0.8
       return ro
     });
+    if (IconRos.length === 0) {
+      log.error("追踪图标: 没有可用的图标模板: {type}", iconType);
+      throw new Error(`追踪图标: 没有可用的图标模板: ${iconType}`);
+    }
 
     let inTalkRO = RecognitionObject.TemplateMatch(
       file.ReadImageMatSync("Data/RecognitionObject/IconInTalk.png"),
@@ -195,8 +230,8 @@ export async function autoNavigateToIcon(iconType = "Bigmap") {
             consecutiveFailCount++;
             //连续多次未检测到图标，停止前进；必须在 continue 之前判断，否则永远不可达
             if (consecutiveFailCount > 5) {
-              log.info("连续5次未检测到图标，停止前进");
-              return;
+              log.error("连续5次未检测到图标，停止前进");
+              throw new Error("连续5次未检测到图标");
             }
             log.info("未检测到图标，重试");
             keyPress("V");

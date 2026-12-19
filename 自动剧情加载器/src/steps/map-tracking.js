@@ -25,7 +25,7 @@ export async function processMapTracking(step, processFilePath) {
 
 /**
  * 执行追踪委托步骤：按 NPC 名与图标类型自动寻路到可对话位置。
- * data 为字符串时作为 NPC 名，为对象时读取 npc / iconType，缺省图标类型为 Bigmap。
+ * data 为字符串时作为 NPC 名，为对象时读取 npc / iconType；未指定 iconType 时兼容 Bigmap 与 Task 两套模板。
  * @param {{data: string|{npc?: string, iconType?: string}}} step 步骤对象
  * @returns {Promise<void>}
  * @throws {Error} 寻路失败时向上抛出
@@ -33,7 +33,7 @@ export async function processMapTracking(step, processFilePath) {
 export async function processCommissionTracking(step) {
   try {
     let targetNpc = "";
-    let iconType = "Bigmap";
+    let iconType = "";
 
     if (typeof step.data === "string") {
       targetNpc = step.data;
