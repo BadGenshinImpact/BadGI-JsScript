@@ -46,7 +46,7 @@ function buildBlockIndex(blocks) {
  * @param {string} resumeRelativePath 断点文件相对 resuming/ 的路径
  * @param {string} team 战斗队伍配置名
  * @param {string} elementTeam 元素采集队伍配置名
- * @returns {Promise<boolean>} 正常结束或收到“任务完成”均返回 true
+ * @returns {Promise<boolean>} 正常结束或收到“任务完成”返回 true；重试耗尽等失败出口返回 false
  */
 export async function executeSimpleScriptFlow(simpleScript, processPath, resumeRelativePath, team, elementTeam) {
   const META = simpleScript.meta || {};
@@ -111,6 +111,7 @@ export async function executeSimpleScriptFlow(simpleScript, processPath, resumeR
   let safety = 0;
   let lastMatchedDescNorm = null;
   let retryCount = 0;
+  let failed = false;
 
   while (safety++ < SAFETY_LIMIT) {
     // 在若干次按键尝试中检测当前任务描述
@@ -134,6 +135,7 @@ export async function executeSimpleScriptFlow(simpleScript, processPath, resumeR
         file.writeTextSync(`resuming/${resumeRelativePath}`, JSON.stringify(remainingScript, null, 2));
       } catch (error) {
         log.error(`更新断点文件时出错{error}`, error.message);
+        failed = true;
         break;
       }
     }
@@ -150,6 +152,7 @@ export async function executeSimpleScriptFlow(simpleScript, processPath, resumeR
 
     if (retryCount > MAX_RETRY) {
       log.error("同一任务描述已重试2次，执行失败，结束流程");
+      failed = true;
       break;
     }
 
@@ -165,6 +168,7 @@ export async function executeSimpleScriptFlow(simpleScript, processPath, resumeR
       log.info("未匹配到任务描述，执行默认块: {desc}", defaultBlock.description);
     } else {
       log.warn("未匹配到任务描述且不存在默认块，结束流程");
+      failed = true;
       break;
     }
 
@@ -180,5 +184,9 @@ export async function executeSimpleScriptFlow(simpleScript, processPath, resumeR
     await sleep(BLOCK_INTERVAL_MS);
   }
 
-  return true;
+  if (!failed) {
+    log.error("流程循环达到安全上限，执行失败，结束流程");
+    failed = true;
+  }
+  return !failed;
 }

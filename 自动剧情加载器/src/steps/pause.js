@@ -37,6 +37,7 @@ export async function waitForPauseKey(data) {
     log.info("脚本继续执行...");
   } catch (error) {
     log.error("发生错误:", error);
+    throw error;
   } finally {
     // 释放键鼠资源；new KeyMouseHook() 失败时 hook 仍为 null，直接 dispose 会二次抛错
     if (hook) {

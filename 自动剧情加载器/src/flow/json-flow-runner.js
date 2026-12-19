@@ -31,6 +31,7 @@ export async function executeUnifiedTalkProcess(processSteps, processPath, locat
     let npcWhiteList = [];
     // 同一流程内共享原始队伍状态，供“切换/原来队伍”恢复
     const teamState = { originalTeam: null };
+    let hadError = false;
 
     for (let i = 0; i < processSteps.length; i++) {
       const step = processSteps[i];
@@ -56,9 +57,10 @@ export async function executeUnifiedTalkProcess(processSteps, processPath, locat
         const stepResult = await processStep(step, context);
         if (stepResult === "DONE") {
           log.info("收到任务完成指令，任务完成");
-          return true;
+          return !hadError;
         }
       } catch (stepError) {
+        hadError = true;
         log.error("执行步骤 {step} 时出错: {error}", i + 1, stepError.message);
         // 继续执行下一步，不中断整个流程
       }
@@ -67,7 +69,7 @@ export async function executeUnifiedTalkProcess(processSteps, processPath, locat
     }
 
     log.info("统一对话委托流程执行完成: {path}", processPath);
-    return true;
+    return !hadError;
   } catch (error) {
     log.error("执行统一对话委托流程时出错: {error}", error.message);
     return false;
