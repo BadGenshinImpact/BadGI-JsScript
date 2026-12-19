@@ -77,10 +77,13 @@ export async function executeInstruction(instruction, context) {
     case "按键":
       await processKeyPress({ data });
       break;
-    case "等待":
-      log.info("等待{data}毫秒", data);
-      await sleep(typeof data === "number" ? data : DEFAULT_WAIT_MS);
+    case "等待": {
+      const waitMs = Number(data);
+      const waitTime = Number.isFinite(waitMs) && waitMs > 0 ? waitMs : DEFAULT_WAIT_MS;
+      log.info("等待{data}毫秒", waitTime);
+      await sleep(waitTime);
       break;
+    }
     case "自动拾取":
       // 只切换自动拾取本身，不影响自动剧情/自动吃药
       if (data === "关闭") {
