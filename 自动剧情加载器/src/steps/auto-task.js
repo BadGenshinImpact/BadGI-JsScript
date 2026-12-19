@@ -36,9 +36,9 @@ export async function processAutoTask(step) {
         }
 
         if (config && typeof config === "object") {
-          log.warn("实时任务不支持附加配置，已忽略: {config}", JSON.stringify(config));
+          log.info("启用自动任务: {type}，配置: {config}", taskType, JSON.stringify(config));
         }
-        setRealtimeTrigger(triggerKey, true);
+        setRealtimeTrigger(triggerKey, true, config);
         break;
       }
 

@@ -19,18 +19,23 @@ const TRIGGER_LABELS = {
 };
 
 const state = {
-  autoSkip: false,
-  autoPick: false,
-  autoEat: false,
+  autoSkip: { enabled: false, config: null },
+  autoPick: { enabled: false, config: null },
+  autoEat: { enabled: false, config: null },
 };
 
 // 按当前状态整体重建启用名单，顺序固定避免抖动
 function apply() {
   dispatcher.ClearAllTriggers();
   for (const key of TRIGGER_ORDER) {
-    if (!state[key]) continue;
+    if (!state[key].enabled) continue;
     log.info("启用{label}", TRIGGER_LABELS[key]);
-    dispatcher.AddTrigger(new RealtimeTimer(TRIGGER_NAMES[key]));
+    const config = state[key].config;
+    if (config == null) {
+      dispatcher.AddTrigger(new RealtimeTimer(TRIGGER_NAMES[key]));
+    } else {
+      dispatcher.AddTrigger(new RealtimeTimer(TRIGGER_NAMES[key], config));
+    }
   }
 }
 
@@ -40,29 +45,34 @@ function apply() {
  * @returns {void}
  */
 export function initRealtimeTriggers() {
-  state.autoSkip = true;
-  state.autoPick = !settings.noSkip;
-  state.autoEat = !settings.noEat;
+  state.autoSkip = { enabled: true, config: null };
+  state.autoPick = { enabled: !settings.noSkip, config: null };
+  state.autoEat = { enabled: !settings.noEat, config: null };
   apply();
 }
 
 /**
  * 修改单个实时任务状态并重建启用名单。
- * 状态未变化时跳过；未知 key 记录错误并返回 false。
+ * 状态与配置都未变化时跳过；未知 key 记录错误并返回 false。
  * @param {"autoSkip"|"autoPick"|"autoEat"} key 任务键
  * @param {boolean} enabled 是否启用
+ * @param {Object|undefined} [config] 实时任务配置（如 AutoPick 的 forceInteraction）
  * @returns {boolean} 处理成功返回 true
  */
-export function setRealtimeTrigger(key, enabled) {
+export function setRealtimeTrigger(key, enabled, config = null) {
   if (!TRIGGER_NAMES[key]) {
     log.error("未知的实时任务: {key}", key);
     return false;
   }
-  if (state[key] === enabled) {
+  const nextConfig = enabled && config && typeof config === "object" ? config : null;
+  const cur = state[key];
+  const sameConfig = cur.config === nextConfig || JSON.stringify(cur.config) === JSON.stringify(nextConfig);
+  if (cur.enabled === enabled && sameConfig) {
     log.info("{label}已处于{state}状态，跳过", TRIGGER_LABELS[key], enabled ? "开启" : "关闭");
     return true;
   }
-  state[key] = enabled;
+  cur.enabled = enabled;
+  cur.config = nextConfig;
   log.info("{label}{action}", TRIGGER_LABELS[key], enabled ? "开启" : "关闭");
   apply();
   return true;
@@ -73,7 +83,7 @@ export function setRealtimeTrigger(key, enabled) {
  * @returns {void}
  */
 export function disableAllRealtimeTriggers() {
-  for (const key of TRIGGER_ORDER) state[key] = false;
+  for (const key of TRIGGER_ORDER) state[key] = { enabled: false, config: null };
   dispatcher.ClearAllTriggers();
 }
 
