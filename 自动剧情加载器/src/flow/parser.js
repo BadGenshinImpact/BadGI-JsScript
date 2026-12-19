@@ -58,13 +58,34 @@ export async function loadAndParseProcessFile(processPath) {
 }
 
 /**
+ * 去掉一行内的注释：任意位置的首个 # 或 // 起注释（与旧版一致），
+ * 但跳过 http(s):// 形式的 URL，避免把链接截断。
+ * @param {string} raw 原始行
+ * @returns {string} 去注释后的文本
+ */
+function stripInlineComment(raw) {
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (ch === "#") return raw.slice(0, i);
+    if (ch === "/" && raw[i + 1] === "/") return raw.slice(0, i);
+    if (ch === "h" && (raw.startsWith("http://", i) || raw.startsWith("https://", i))) {
+      // 跳过整个 URL（到下一个空白为止），URL 内的 // 与 # 不算注释
+      let j = i;
+      while (j < raw.length && !/\s/.test(raw[j])) j++;
+      i = j - 1;
+    }
+  }
+  return raw;
+}
+
+/**
  * 解析扩展的简单格式脚本：作者/描述元数据、任务描述块与指令行。
  * 未出现块头前的指令行自动归入默认的“默认”块。
  * @param {string} content 流程文件文本
  * @returns {{meta: {author: string, description: string}, blocks: Array}}
  */
 function parseExtendedSimpleScript(content) {
-  const lines = content.split("\n");
+  const lines = content.replace(/\r\n?/g, "\n").split("\n");
   const blocks = [];
   const meta = { author: "", description: "" };
   let currentBlock = null;
@@ -94,9 +115,8 @@ function parseExtendedSimpleScript(content) {
   };
 
   for (const raw of lines) {
-    // 去掉行内注释：只把前置空白之后的 # 或 // 视作注释起始，
-    // 这样 https:// 之类的 // 与紧贴文本的 # 不会被误截断；整行 # / // 仍由 isComment 处理
-    let line = raw.replace(/\s+(?:\/\/|#).*$/, "").trim();
+    // 任意位置的 # / // 都起注释（兼容旧写法）；URL 内的 // 与 # 保留
+    let line = stripInlineComment(raw).trim();
     if (isComment(line)) continue;
 
     // 元数据：作者/描述
