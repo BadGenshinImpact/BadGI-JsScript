@@ -1190,7 +1190,7 @@ html,body{
     } else if (url === '/progress') {
       syncElapsed(data.elapsedMs);
       if (data.status) S.status = data.status;
-      if (data.process) S.process = data.process;
+      if (typeof data.process === 'string') S.process = data.process;
       if (typeof data.line === 'string') S.line = data.line;
       if (typeof data.lineNo === 'number') S.lineNo = data.lineNo;
     } else if (url === '/status') {
@@ -1291,7 +1291,7 @@ html,body{
   if (hasMask) {
     window.htmlMask.onMessage = onMessage;
   }
-  if (hasWV) {
+  if (!hasMask && hasWV) {
     window.chrome.webview.addEventListener('message', function (ev) {
       var m = ev.data;
       if (typeof m === 'string') { try { m = JSON.parse(m); } catch (e) { return; } }

@@ -17,6 +17,7 @@ import { DEFAULT_WAIT_MS } from "../common/constants.js";
 
 import { safePoint, interruptibleSleep } from "../common/control.js";
 import { sendCurrentLine } from "../../utils/overlay.js";
+import { patrolStep } from "../steps/patrol-step.js";
 import { runRepeated } from "./repeat.js";
 
 const TIME_ADJUST_FILE = "Data/time.json";
@@ -51,6 +52,9 @@ export async function executeInstruction(instruction, context) {
       if (!await plugin()) await waitForPauseKey("插件未完成", instruction, context);
       break;
     }
+    case "巡逻对话":
+      await patrolStep(data, context.processPath);
+      break;
     case "地图追踪":
       await runRepeated(instruction, context, processMapTracking);
       break;

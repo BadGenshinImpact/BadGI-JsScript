@@ -1,0 +1,9 @@
+{
+  "npc": "淮安",
+  "route": "暂行之策-安全下楼与巡逻.json",
+  "patrolStartIndex": 8,
+  "approachPointCount": 8,
+  "maxRounds": 6,
+  "timeoutSeconds": 240,
+  "arrivalDistance": 1.2
+}
