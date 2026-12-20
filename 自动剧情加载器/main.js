@@ -19,10 +19,14 @@ import {
   isPersistentMode,
   consumeAbandonRequest,
   hasAbandonRequest,
+  hasPickerCancelled,
+  consumePickerCancelled,
   hasInterruptRequest,
   consumeStartLine,
   hasStartLine,
   setLineListProvider,
+  resetPickerCache,
+  openPicker,
   pumpAndBeat,
   initKeyHook,
   subscribeKey,
@@ -30,7 +34,7 @@ import {
   waitWhileInteracting,
 } from "./utils/overlay.js";
 
-/* ★ 「地图追踪 / 键鼠脚本」的参数重载与循环决策（纯函数，便于单测） */
+// 参数重载与循环决策（纯函数）
 import {
   parseRepeatableArgs,
   decideRepeat,
@@ -47,16 +51,13 @@ import {
   const team = settings.team || "";
   const elementTeam = settings.elementTeam || "";
   const selectedProcessInit = settings.process_selector || "刷新剧情列表";
-  let selectedProcess = selectedProcessInit;   // let：运行面板「切换剧情」需要改写
+  let selectedProcess = selectedProcessInit;   // 运行面板「切换剧情」需改写
   let relativePath;
 
-  /* ★ 暂停通知的上下文：当前剧情名 + 当前执行的 DSL 行。
-     由 runInstr（每执行一条指令前）与 Main（切换剧情时）维护，
-     供 pauseNotice() 组装「当前运行：xxx，第 N 行 xxx」这类提示。
+  // 「强制在HTML中选择剧情」：勾选后启动时弹出选择页，以页面选择为准
+  const forceHtmlPicker = !!settings.forceHtmlPicker;
 
-     为什么要单独存一份：三处暂停逻辑（参数重载超限 / 注入失败 / 暂停指令）
-     分散在 Execute 与 Main 里，而「当前剧情名」是 Main 的局部变量，
-     所以必须提到模块级共享。 */
+  // 暂停通知的上下文：当前剧情名 + 当前执行的 DSL 行
   let notifyCtx = { process: '', line: 0, raw: '' };
 
   async function errorlog() {
@@ -67,18 +68,11 @@ import {
     log.info("=".repeat(20));
   }
 
-  /* ------------------------------------------------------------------ */
-  /* 暂停增强：暂停前按键 + 带上下文的暂停通知                            */
-  /* ------------------------------------------------------------------ */
 
-  /**
-   * 记录「当前正在执行哪一行」，供暂停通知使用。
-   * 由 runInstr 每条指令前调用。
-   *
-   * ★ 只更新「行」信息。剧情名由 Main 通过 setNotifyProcess() 单独维护 ——
-   *   因为 currentName 是 Main 的局部变量，runInstr（在 executeSimpleScriptFlow
-   *   里）访问不到，所以两者必须分开设置。
-   */
+  // 暂停增强：暂停前按键 + 带上下文的暂停通知
+
+
+  /** 记录当前正在执行的行，供暂停通知使用 */
   function setNotifyContext(instr) {
     notifyCtx.line = (instr && instr.line) || 0;
     notifyCtx.raw = (instr && (instr.raw || instr.type)) || '';
@@ -89,19 +83,7 @@ import {
     notifyCtx.process = name || '';
   }
 
-  /**
-   * 「暂停前按键操作」—— 实验性功能。
-   *
-   * 目的：在脚本即将暂停（等用户手动处理游戏）之前，先按一下用户配置的键，
-   *       把游戏内时间/剧情暂停住，避免脚本停住时游戏还在推进。
-   *
-   * 配置：settings.pauseBeforeKey（settings.json 里的 input-text）
-   *   · 未填写 / 空白 → **不执行任何操作**（保持原有行为）
-   *   · 填写了键名    → 按下并释放该键
-   *
-   * 用 try/catch 包住：实验性功能失败**不能**影响正常的暂停流程。
-   * 键名走 BetterGI 虚拟键代码表（VK_ 可省略，大小写不敏感）。
-   */
+  /** 暂停前按键操作（实验性）：未配置则跳过，失败不影响暂停流程 */
   function pressPauseBeforeKey() {
     const key = String(settings.pauseBeforeKey || '').trim();
     if (!key) return;                       // 没填 → 不操作
@@ -113,27 +95,12 @@ import {
     }
   }
 
-  /**
-   * 组装并发送「暂停通知」。
-   *
-   * 格式（用户指定）：
-   *   当前运行：<剧情名>，第<行号>行 <DSL 原文>，<暂停原因>，脚本已暂停，请手动操作游戏
-   * 例：
-   *   当前运行：捕风的异乡人9503，第78行 键鼠脚本 风起地神像精准2.0.json 3 主界面 true，
-   *   超出最大循环次数，脚本已暂停，请手动操作游戏
-   *
-   * @param {string} reason 实际暂停原因
-   * @returns {string} 组装好的完整文案（同时用于日志，便于对照）
-   *
-   * 注意 notification 的限制（见 bettergi-docs/src/dev/js/notification.md）：
-   *   单条 ≤500 字符；1 分钟最多 5 条；不允许 HTML 标签与 URL。
-   *   所以这里对 DSL 原文做长度截断，避免个别超长行把消息顶爆。
-   */
+  /** 组装暂停通知：当前运行：剧情名，第 N 行 DSL 原文，原因 */
   function buildPauseNotice(reason) {
     const name = notifyCtx.process || '（未选择剧情）';
     const parts = [`当前运行：${name}`];
     if (notifyCtx.line) {
-      // DSL 原文可能很长（如带注释的行），截断以免超过 500 字符上限
+      // 截断过长的 DSL 原文（通知单条上限 500 字符）
       const raw = String(notifyCtx.raw || '').trim();
       const shown = raw.length > 120 ? raw.slice(0, 120) + '…' : raw;
       parts.push(`第${notifyCtx.line}行 ${shown}`);
@@ -143,12 +110,7 @@ import {
     return parts.join('，');
   }
 
-  /**
-   * 暂停时的统一入口：先按「暂停前按键」，再发通知。
-   * 三处暂停逻辑都走它，保证行为一致。
-   *
-   * @param {string} reason 实际暂停原因
-   */
+  /** 暂停时的统一入口：先按暂停前按键，再发通知 */
   function pauseNotice(reason) {
     pressPauseBeforeKey();
     const msg = buildPauseNotice(reason);
@@ -1366,7 +1328,7 @@ processKeyPress: async (step) => {
       };
 
       for (let raw of lines) {
-        lineNo++;                       // 1 起算，用于运行面板显示行号
+        lineNo++;                       
         // 去注释尾部
         let line = raw;
         const cmtIdx1 = line.indexOf("#");
@@ -1410,7 +1372,7 @@ processKeyPress: async (step) => {
         const arg = parts.join(" ").trim();
 
         const pushInstr = (type, data = null) => {
-          // line / raw 供 HTML 运行面板显示「当前执行行」
+          // line / raw 供运行面板显示当前执行行
           currentBlock.instructions.push({ type, data, line: lineNo, raw: line });
         };
 
@@ -1516,12 +1478,12 @@ processKeyPress: async (step) => {
     },
 
     // 执行扩展的简单格式脚本
-    //
-    // ★ startLine（可选）：从 process.json 的**第几行**开始执行（真实文件行号，1 起算）。
-    //   传 0 / 不传 = 从头执行。
-    //   实现方式：过滤掉 `instr.line < startLine` 的指令。
-    //   说明：本项目的脚本都是「顺序脚本」，指令按顺序执行，
-    //        因此过滤后剩下的指令就是「从该行开始」要跑的内容。
+
+    // startLine：从 process.json 的第几行开始执行（真实文件行号，1 起算；0 = 从头）
+
+
+
+
     executeSimpleScriptFlow: async (simpleScript, process_path, startLine) => {
       const isInMainUI = UIUtils.createMainUIChecker();
       const META = simpleScript.meta || {};
@@ -1532,7 +1494,7 @@ processKeyPress: async (step) => {
       if (META.author) log.info("作者: {author}", META.author);
       if (META.description) log.info("描述: {desc}", META.description);
 
-      // ★ 从指定行开始：丢弃该行之前的指令
+      // 从指定行开始：丢弃该行之前的指令
       const startAt = Number(startLine) || 0;
       if (startAt > 1) {
         let dropped = 0;
@@ -1579,40 +1541,21 @@ processKeyPress: async (step) => {
         return best.sim >= 0.9 ? best.descNorm : null;
       };
 
-      /* ================================================================
-         「地图追踪 / 键鼠脚本」的参数重载支持
-         ================================================================
+      // 参数重载：格式 1 路径名 / 格式 2 路径名 次数 主界面 boolean /
+      // 格式 3 路径名 次数 图片路径 boolean1 boolean2（详见 utils/dsl.js）
 
-         格式 1：路径名
-         格式 2：路径名 次数 主界面 boolean
-         格式 3：路径名 次数 图片路径 boolean1 boolean2
-
-         详细语义见 utils/dsl.js 顶部注释。
-         ================================================================ */
-
-      /**
-       * 暂停并等待用户按「暂停键」继续（供「超出最大循环次数」时使用）。
-       *
-       * 与「注入」里的暂停逻辑**同源**（同样走共享按键钩子、
-       * 同样在等待期间 pumpAndBeat 保持收信），但刻意保持独立实现，
-       * 避免改动「注入」那段已验证稳定的代码。
-       *
-       * @param {string} reason 暂停原因（写入日志与面板）
-       */
+      /** 暂停并等待用户按暂停键继续（供超出最大循环次数时使用） */
       const pauseForManual = async (reason) => {
         const stopkey = settings.pause;   // 与「注入」用同一个暂停键配置
         let isPaused = true;
         let pauseKeyHandler = null;
         try {
           notifyPause(reason || "超出最大执行次数");   // 面板显示暂停
-          /* ★ 先按「暂停前按键」（实验性，未配置则跳过），
-             再发带上下文的通知：当前运行：xxx，第 N 行 xxx，原因，… */
+          // 先按暂停前按键，再发带上下文的通知
           pauseNotice(reason || "超出最大循环次数");
           log.warn(`完成后按 ${stopkey} 键继续...`);
 
-          /* ★ 走共享按键钩子，绝不自己 new KeyMouseHook()。
-             BetterGI 的 KeyMouseHook 是全局键盘钩子，自行创建或 dispose
-             会连带破坏 overlay 的 N/K 热键。 */
+          // 走共享按键钩子，不自己 new KeyMouseHook()
           pauseKeyHandler = function (pressedKey) {
             if (String(pressedKey) === String(stopkey)) {
               isPaused = false;
@@ -1631,18 +1574,11 @@ processKeyPress: async (step) => {
         } catch (error) {
           log.error("暂停等待时出错: {error}", error.message);
         } finally {
-          unsubscribeKey(pauseKeyHandler);   // ★ 只注销回调，不销毁共享钩子
+          unsubscribeKey(pauseKeyHandler);   // 只注销回调，不销毁共享钩子
         }
       };
 
-      /**
-       * 模板匹配：判断指定图片是否出现在游戏画面上。
-       * 参考 rec.md 与既有「图像匹配」指令的写法。
-       *
-       * @param {string} imagePath 相对 process.json 所在目录的图片路径
-       * @param {string} process_path 当前 process.json 的路径
-       * @returns {Promise<boolean>} 是否匹配到
-       */
+      /** 模板匹配：判断指定图片是否出现在游戏画面上 */
       const matchTemplateOnScreen = async (imagePath, process_path) => {
         const dir = process_path.replace(/[^\\/]+$/, "");
         const fullPath = dir + imagePath;
@@ -1664,17 +1600,9 @@ processKeyPress: async (step) => {
         }
       };
 
-      /**
-       * 带「最大次数 + 跳出条件」的重复执行。
-       *
-       * @param {object} parsed   parseRepeatableArgs 的结果
-       * @param {Function} runOnce 执行一遍的函数（无参数，返回 Promise）
-       * @param {string} process_path 当前 process.json 路径（解析图片用）
-       * @param {object} instr    原始指令（用于面板显示）
-       * @returns {Promise<'done'|'switched'>}
-       */
+      /** 带「最大次数 + 跳出条件」的重复执行 */
       const runWithRepeat = async (parsed, runOnce, process_path, instr) => {
-        // 次数为 0 → 跳过此条（执行 0 次），且**不暂停**
+        // 次数为 0 → 跳过此条（不执行，也不暂停）
         if (parsed.maxCount === 0) {
           log.info(`循环次数为 0，跳过此条指令: ${instr.raw || instr.type}`);
           return 'done';
@@ -1682,7 +1610,7 @@ processKeyPress: async (step) => {
 
         let executed = 0;
         while (true) {
-          // ★ 每轮开始前检查用户是否请求切换/放弃剧情
+          // 每轮开始前检查切换/放弃请求
           if (shouldSwitch()) return 'switched';
 
           await runOnce();
@@ -1698,7 +1626,7 @@ processKeyPress: async (step) => {
 
           const verdict = decideRepeat(parsed, executed, matched);
 
-          // 把循环进度推给面板（HTML 遮罩适配）
+          // 把循环进度推给面板
           if (verdict.action === 'run') {
             log.info(`第 ${executed}/${parsed.maxCount} 次完成：${verdict.reason}`);
             sendLoopProgress(instr, executed, parsed.maxCount);
@@ -1711,7 +1639,7 @@ processKeyPress: async (step) => {
             await pauseForManual(verdict.reason);
             return 'done';
           }
-          await sleep(200);          // 轮间短暂间隔（与既有指令间隔一致）
+          await sleep(200);          // 轮间短暂间隔
         }
       };
 
@@ -1721,9 +1649,9 @@ processKeyPress: async (step) => {
         switch (type) {
           case "注入": {
             let pluginErrorInformation
-            // data 是外部 js 文件路径（相对脚本根目录），读取文件内容并作为代码执行
+            // data 是外部 js 文件路径，读取后作为代码执行
             try {
-              // 路径清洗：去掉开头斜杠，补 .js 后缀（支持 "注入 /process/exampleTask/plugin" 或 "注入 plugin.js"）
+              // 路径清洗：去掉开头斜杠，补 .js 后缀
               let filePath = String(data || "").trim();
               if (!filePath) {
                 log.warn("注入指令缺少文件路径，已跳过");
@@ -1733,9 +1661,9 @@ processKeyPress: async (step) => {
               if (filePath.startsWith("\\")) filePath = filePath.slice(1);
               if (!filePath.endsWith(".js")) filePath += ".js";
 
-              // 用 BetterGI 提供的 file.readTextSync 读取 js 文件内容
+              // 读取 js 文件内容
               const injectedCode = file.readTextSync(filePath);
-              // 将读取到的代码作为代码执行（与"尝试"指令的 eval 原理一致）
+
               eval(injectedCode);
               log.info("注入脚本成功: {path}", filePath);
                 pluginErrorInformation = await pluginMethod()
@@ -1749,7 +1677,7 @@ processKeyPress: async (step) => {
               try {
                 await sleep(1000);//暂停前等待（似乎没用吧）
                 notifyPause("注入失败");        // 面板显示暂停
-                /* ★ 先按「暂停前按键」（实验性），再发带上下文的通知 */
+                // 先按暂停前按键，再发带上下文的通知
                 pauseNotice("注入脚本运行失败（超出最大尝试次数）");
 
                 if(data)
@@ -1757,9 +1685,7 @@ processKeyPress: async (step) => {
                   log.warn('{data} <-\n     plugin脚本运行失败，请按照指示手动完成',data);
                 }
                 log.warn(`完成后按 ${stopkey} 键继续...`);
-                /* ★ 走共享按键钩子，绝不自己 new KeyMouseHook()。
-                   BetterGI 的 KeyMouseHook 是全局键盘钩子，自行创建或 dispose
-                   会连带破坏 overlay 的 N/K 热键（表现为暂停后 K/N 全部失效）。 */
+                // 走共享按键钩子，不自己 new KeyMouseHook()
                 pauseKeyHandler = function (pressedKey) {
                   if (String(pressedKey) === String(stopkey)) {
                     isPaused = false;
@@ -1780,7 +1706,7 @@ processKeyPress: async (step) => {
                 log.error("发生错误:", error);
               } finally {
                 // 释放键鼠资源
-                unsubscribeKey(pauseKeyHandler);   // ★ 只注销回调，不销毁共享钩子
+                unsubscribeKey(pauseKeyHandler);   // 只注销回调，不销毁共享钩子
                 log.info("已释放资源");
               }
 
@@ -1794,7 +1720,7 @@ processKeyPress: async (step) => {
           }
 
           case "地图追踪": {
-            /* ★ 参数重载：格式 1 直接执行一次；格式 2/3 进入循环 */
+            // 参数重载：格式 1 直接执行一次，格式 2/3 进入循环
             const mp = parseRepeatableArgs(data);
             if (!mp.ok) {
               log.warn(`地图追踪参数解析失败（${mp.error}），按格式 1 执行: ${data}`);
@@ -1817,7 +1743,7 @@ processKeyPress: async (step) => {
             break;
           }
           case "键鼠脚本": {
-            /* ★ 与「地图追踪」同样的参数重载逻辑 */
+            // 与「地图追踪」同样的参数重载逻辑
             const km = parseRepeatableArgs(data);
             if (!km.ok) {
               log.warn(`键鼠脚本参数解析失败（${km.error}），按格式 1 执行: ${data}`);
@@ -1907,22 +1833,19 @@ processKeyPress: async (step) => {
             return "DONE";
           case "暂停":
 			let isPaused = true;
-			let pauseKeyHandler = null;   // 暂停键回调（共享钩子）   
+			let pauseKeyHandler = null;   // 暂停键回调（共享钩子）
 			let stopkey = settings.pause //定义暂停键(可能多此一举？)
 			try {
               notifyPause("暂停指令");           // 面板显示暂停
               await sleep(1000);//暂停前等待（似乎没用吧）
-              /* ★ 先按「暂停前按键」（实验性），再发带上下文的通知。
-                 原因带上作者提示（DSL 里 `暂停 xxx` 的 xxx），便于对照。 */
+              // 先按暂停前按键，再发带上下文的通知（原因带作者提示）
               pauseNotice(data ? `暂停指令（作者提示：${data}）` : "暂停指令");
               if(data)
               {
                 log.warn('作者提示：{data}',data);
               }
 				log.warn(`完成后按 ${stopkey} 键继续...`);
-				/* ★ 走共享按键钩子，绝不自己 new KeyMouseHook()。
-				   BetterGI 的 KeyMouseHook 是全局键盘钩子，自行创建或 dispose
-				   会连带破坏 overlay 的 N/K 热键（表现为暂停后 K/N 全部失效）。 */
+				// 走共享按键钩子，不自己 new KeyMouseHook()
 				pauseKeyHandler = function (pressedKey) {
 				  if (String(pressedKey) === String(stopkey)) {
 				    isPaused = false;
@@ -1942,7 +1865,7 @@ processKeyPress: async (step) => {
 				log.error("发生错误:", error);
 			} finally {
 				// 释放键鼠资源
-					unsubscribeKey(pauseKeyHandler);   // ★ 只注销回调，不销毁共享钩子
+					unsubscribeKey(pauseKeyHandler);   // 只注销回调，不销毁共享钩子
 					log.info("已释放资源");
 			} 
 			// 继续执行其他任务
@@ -2165,18 +2088,12 @@ processKeyPress: async (step) => {
         return "OK";
       };
 
-      /* ------------------------------------------------------------
-         分片等待：把长等待切成小段，每段之间收信/投递
-         好处：① 长等待期间面板仍显示「运行中」
-               ② 用户点「切换剧情」能在一个分片内及时生效
-               ③ 交互模式（K 键）下能及时暂停
-               ④ 点「放弃剧情」也能及时中断
-         ------------------------------------------------------------ */
+      // 分片等待：把长等待切成小段，每段之间收信/投递
       const sleepChunked = async (totalMs, chunkMs) => {
         const step = chunkMs || 500;
         let left = Math.max(0, Number(totalMs) || 0);
         while (left > 0) {
-          await waitWhileInteracting();      // 交互模式 → 在此暂停（bug 3）
+          await waitWhileInteracting();      // 交互模式 → 在此暂停
           const d = Math.min(step, left);
           await sleep(d);
           left -= d;
@@ -2185,15 +2102,13 @@ processKeyPress: async (step) => {
         }
       };
 
-      /* ------------------------------------------------------------
-         指令执行包装：向运行面板汇报「当前行」，并轮询面板消息
-         ------------------------------------------------------------ */
+      // 指令执行包装：向运行面板汇报当前行，并轮询面板消息
       const runInstr = async (instr) => {
-        // ★ 交互模式（按 K）时在此暂停：BetterGI 运行中会截获游戏窗口，
-        //   不暂停则鼠标点不到 HTML 面板上的按钮（bug 3）
+        // 交互模式（按 K）时在此暂停
+
         await waitWhileInteracting();
         sendCurrentLine(instr);                    // 推送当前执行的 DSL 行
-        /* ★ 记录「当前行」供暂停通知使用（剧情名由 Main 单独维护） */
+        // 记录当前行供暂停通知使用
         setNotifyContext(instr);
         pumpAndBeat();                             // 收取面板消息 + 投递热键指令
         const res = await executeInstruction(instr);
@@ -2201,7 +2116,7 @@ processKeyPress: async (step) => {
         return res;
       };
 
-      /** 是否有待处理的「切换剧情」或「放弃剧情」请求；有则中断当前流程 */
+      /** 是否有待处理的切换/放弃请求 */
       const shouldSwitch = () => hasInterruptRequest();
       
       //await StepProcessor.processAutoTask({ data: { action: "enable", taskType: "AutoSkip" } });
@@ -2311,7 +2226,7 @@ processKeyPress: async (step) => {
     },
 
     // 执行对话委托流程（优化版）
-    // ★ startLine（可选）：从 process.json 的第几行开始执行（真实文件行号）
+    // startLine：从 process.json 的第几行开始执行
     executeTalkCommission: async (process_path, startLine) => {
       try {
 
@@ -2321,7 +2236,7 @@ processKeyPress: async (step) => {
 
         // 使用统一的处理器执行流程
         if (processSteps && processSteps.__simpleScript) {
-          // ★ 显式指定了起始行 → 优先于断点文件（用户的即时意图优先）
+          // 显式指定了起始行 → 优先于断点文件
           if (Number(startLine) > 1) {
             return await Execute.executeSimpleScriptFlow(processSteps.script, process_path, startLine);
           }
@@ -2988,7 +2903,9 @@ processKeyPress: async (step) => {
         await sleep(10000);
         return;
       }
-      if (selectedProcess === "刷新剧情列表") {
+      // 「刷新剧情列表」：扫描 process 目录并更新 settings 后结束（勾选强制选择剧情时继续往下走）
+      const isRefresh = (selectedProcess === "刷新剧情列表");
+      if (isRefresh && !forceHtmlPicker) {
         // 刷新操作：扫描所有process.json并更新设置
         await refreshProcessList();
         log.info("委托列表已刷新，请重新选择并运行");
@@ -2997,6 +2914,9 @@ processKeyPress: async (step) => {
 
       // 每次运行都会扫描一遍
       await refreshProcessList();
+      if (isRefresh) {
+        log.info("委托列表已刷新，请在下方选择页中选择要运行的剧情");
+      }
 
       // 读取剧情列表（供运行面板的设置窗口使用）
       const settingsContent0 = file.readTextSync("./settings.json");
@@ -3009,20 +2929,8 @@ processKeyPress: async (step) => {
       initOverlay(getVersion());
       initKeyHook();
 
-      /* ★ 注册「指令列表」提供者：面板请求某个剧情的行列表时调用。
-         用于「从指定行开始运行」的可视化选择。
-
-         返回 [{ line, text, kind, cmd, selectable }]：
-           · line       process.json 的**真实文件行号**（与编辑器一致）
-           · kind       comment | meta | header | instr | unknown
-           · cmd        指令名（仅 instr），供面板上色区分
-           · selectable 是否可选为起点
-                        —— **注释/元数据/块头不可选**（它们不产生执行）
-
-         ★ 为什么直接读原始行、而不是只用解析结果：
-           解析器会把注释整行丢弃，但注释恰恰是「这段在干什么」的说明，
-           对用户选行很有引导价值。所以这里**逐行读原文**，
-           再用解析结果（行号 → 指令）标注哪几行是真正可执行的。 */
+      // 注册「指令列表」提供者：面板请求某个剧情的行列表时调用
+      // 返回 [{ line, text, kind, cmd, selectable }]；注释/元数据/块头不可选
       setLineListProvider((name) => {
         try {
           const p = processPaths[name];
@@ -3048,13 +2956,13 @@ processKeyPress: async (step) => {
             // 空行：跳过，避免列表被大量空白撑开
             if (trimmed === '') continue;
 
-            // ① 注释行（# 或 //）→ 显示，但不可选
+            // 注释行（# 或 //）→ 显示，但不可选
             if (trimmed.startsWith('#') || trimmed.startsWith('//')) {
               out.push({ line: lineNo, text: trimmed, kind: 'comment', selectable: false });
               continue;
             }
 
-            // ② 元数据（作者 / 描述）→ 显示，但不可选
+            // 元数据（作者 / 描述）→ 显示，但不可选
             const ci = Math.max(trimmed.indexOf('：'), trimmed.indexOf(':'));
             const key = ci === -1 ? '' : trimmed.slice(0, ci).trim();
             if (/^作者$/i.test(key) || /^描述$/i.test(key)) {
@@ -3062,7 +2970,7 @@ processKeyPress: async (step) => {
               continue;
             }
 
-            // ③ 可执行指令（以解析结果为准）→ 可选
+            // 可执行指令（以解析结果为准）→ 可选
             const ins = instrAt.get(lineNo);
             if (ins) {
               out.push({
@@ -3075,13 +2983,13 @@ processKeyPress: async (step) => {
               continue;
             }
 
-            // ④ 块头（以 ：/: 结尾，且非网址）→ 显示，但不可选
+            // 块头（以 ：/: 结尾，且非网址）→ 显示，但不可选
             if (/[:：]$/.test(trimmed) && !/^https?:\/\//i.test(trimmed)) {
               out.push({ line: lineNo, text: trimmed, kind: 'header', selectable: false });
               continue;
             }
 
-            // ⑤ 兜底（例如未识别的指令）→ 显示，但不可选
+            // 兜底（未识别的指令）→ 显示，但不可选
             out.push({ line: lineNo, text: trimmed, kind: 'unknown', selectable: false });
           }
           return out;
@@ -3091,19 +2999,16 @@ processKeyPress: async (step) => {
         }
       });
 
-      /* ★★ 持续运行模式（settings 里选「持续运行」）★★
-         脚本常驻挂载，但**不自动运行任何 process.json**；
-         等用户在运行面板里选一个剧情才开始跑。
-         跑完或点「放弃剧情」后回到「挂载但空闲」的初始状态。 */
+      // 持续运行模式：常驻挂载但不自动运行任何剧情，等用户在选择页里选
       const persistent = (selectedProcess === "持续运行");
       if (persistent) {
         log.info("持续运行模式：脚本已挂载，等待在运行面板中选择剧情");
       }
 
       let currentName = persistent ? '' : selectedProcess;
-      /* ★ 暂停通知要显示「当前运行：xxx」，所以在剧情名确定/切换时同步记录 */
+      // 暂停通知要显示「当前运行：xxx」，剧情名确定/切换时同步记录
       setNotifyProcess(currentName);
-      // ⚠️ 必须先 showOverlay 建立 winId，否则 send('/mode') 会因窗口未就绪被丢弃
+      // 先 showOverlay 建立 winId
       await showOverlay({
         current: currentName,
         processes: processList,
@@ -3111,23 +3016,56 @@ processKeyPress: async (step) => {
       });
       setPersistentMode(persistent);
 
-      // ---- 运行循环：支持「切换剧情」「放弃剧情」立即生效 ----
+      // 运行循环：支持「切换剧情」「放弃剧情」立即生效
+      // 声明须在「强制弹窗」之前
       let running = true;
       let idle = persistent;          // 是否处于「挂载但空闲」状态
 
+      // 「强制在HTML中选择剧情」：勾选后主动弹出选择页（「持续运行」除外），以页面选择为准
+      if (forceHtmlPicker && !persistent) {
+        const hasPicked = selectedProcess && selectedProcess !== "刷新剧情列表";
+        log.info(hasPicked
+          ? `强制在HTML中选择剧情：BetterGI 选择为「${selectedProcess}」，正在打开选择页`
+          : "强制在HTML中选择剧情：正在打开选择页（未预选剧情）");
+        await waitWhileInteracting();      // 确保处于可交互状态（面板可点）
+        initKeyHook();                     // 已初始化过则内部直接返回
+        openPicker(hasPicked ? selectedProcess : '');
+        // 等待用户选择或取消；取消则直接结束脚本
+        const pickStart = Date.now();
+        while (running && !hasSwitchRequest() && !hasAbandonRequest()
+          && !hasPickerCancelled() && (Date.now() - pickStart) < 30000) {
+          await waitWhileInteracting();
+          pumpAndBeat();
+          await sleep(200);
+        }
+        if (hasSwitchRequest()) {
+          const picked = consumeSwitchRequest();
+          if (picked) {
+            log.info(`HTML 选择页：用户选择了「${picked}」，以页面选择为准`);
+            selectedProcess = picked;
+            currentName = picked;
+            setNotifyProcess(currentName);
+          }
+        } else {
+          consumePickerCancelled();
+          log.info("未选择剧情，脚本结束");
+          notifyDone();
+          return;
+        }
+      }
+
       while (running) {
-        /* ============ 空闲态（仅持续运行模式） ============
-           不跑任何剧情，只保持收信，等用户在面板里选。 */
+        // 空闲态（仅持续运行模式）：不跑任何剧情，只保持收信
         if (idle) {
           notifyWaiting();
           sendProcessList(processList, '');
           // 阻塞等待「选择剧情」请求；期间保持收信
-          //
-          // ★ 必须也调用 waitWhileInteracting()：
-          //   否则按 K 后 interactActive 永远不会变 true，
-          //   面板不会关闭点击穿透 → 用户点不到 ⚙，
-          //   日志里只会反复看到「已请求进入交互模式，将在当前指令结束后暂停」，
-          //   因为空闲态根本没有「指令」可结束。
+
+          // 空闲态同样支持 K 键交互
+
+
+
+
           while (running && !hasSwitchRequest() && !hasAbandonRequest()) {
             await waitWhileInteracting();   // 空闲态同样支持 K 键交互
             pumpAndBeat();
@@ -3157,7 +3095,7 @@ processKeyPress: async (step) => {
           log.info(`持续运行：开始执行所选剧情「${currentName}」`);
         }
 
-        /* ============ 执行态 ============ */
+        // 执行态
         const process_path = processPaths[currentName];
         if (!process_path) {
           log.error(`未找到名称为 "${currentName}" 的流程路径配置`);
@@ -3166,8 +3104,7 @@ processKeyPress: async (step) => {
           break;
         }
 
-        /* ★ 取出「从第几行开始」请求（0 = 从头）。
-           一次性消费，避免下次复用同一行号。 */
+        // 取出「从第几行开始」请求（0 = 从头），一次性消费
         const startLine = consumeStartLine();
 
         log.info("执行任务: {path}", currentName);
@@ -3192,7 +3129,7 @@ processKeyPress: async (step) => {
         await Execute.executeTalkCommission(process_path, startLine);
         dispatcher.ClearAllTriggers();
 
-        /* ★ 优先处理「放弃剧情」（用户点了面板上的放弃按钮） */
+        // 优先处理「放弃剧情」
         if (consumeAbandonRequest()) {
           if (persistent) {
             // 持续运行 → 回到「挂载但空闲」的初始状态
@@ -3219,7 +3156,7 @@ processKeyPress: async (step) => {
           currentName = next;
           selectedProcess = next;
           setNotifyProcess(currentName);       // 暂停通知跟随当前剧情
-          // ★ 切换剧情后「已运行」时间归零重新计算（用户要求）
+          // 切换剧情后「已运行」时间归零重新计算
           resetElapsed();
           // 让面板立刻反映新剧情
           sendProcessList(processList, currentName);
@@ -3227,7 +3164,7 @@ processKeyPress: async (step) => {
           continue;                        // 立即开始新剧情
         }
 
-        /* 剧情自然跑完 */
+        // 剧情自然跑完
         if (persistent) {
           // 持续运行 → 回到空闲态，等用户再选
           log.info(`持续运行：剧情「${currentName}」已完成，回到等待选择状态`);
@@ -3281,7 +3218,7 @@ async function refreshProcessList() {
       });
 
   // 创建选项列表（以「刷新剧情列表」和「持续运行」开头）
-  // ★ 这两个是**功能项**而非剧情，必须固定保留，不能被扫描结果覆盖。
+  // 这两个是功能项而非剧情，必须固定保留
   const options = ["刷新剧情列表", "持续运行", ...processEntries.map(entry => entry.name)];
   
   // 更新settings.json

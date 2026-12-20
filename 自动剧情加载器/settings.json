@@ -7,8 +7,7 @@
       "刷新剧情列表",
       "持续运行"
     ],
-    "default": "刷新剧情列表",
-    "process_paths": {}
+    "default": "刷新剧情列表"
   },
   {
     "name": "team",
@@ -44,6 +43,11 @@
     "name": "useBreakPoint",
     "type": "checkbox",
     "label": "从上次中断点继续（如果有断点文件resuming再勾）"
+  },
+  {
+    "name": "forceHtmlPicker",
+    "type": "checkbox",
+    "label": "强制在HTML中选择剧情"
   },
   {
     "name": "xiaoxitongzhi",
