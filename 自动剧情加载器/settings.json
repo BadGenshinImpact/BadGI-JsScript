@@ -4,10 +4,11 @@
     "type": "select",
     "label": "可执行剧情列表",
     "options": [
+      "在面板中选择",
       "刷新剧情列表",
       "持续运行"
     ],
-    "default": "刷新剧情列表"
+    "default": "在面板中选择"
   },
   {
     "name": "team",
@@ -48,6 +49,11 @@
     "name": "forceHtmlPicker",
     "type": "checkbox",
     "label": "强制在HTML中选择剧情"
+  },
+  {
+    "name": "allowScriptExtensions",
+    "type": "checkbox",
+    "label": "允许可信流程使用注入、尝试指令（可执行 JS，默认关闭）"
   },
   {
     "name": "xiaoxitongzhi",

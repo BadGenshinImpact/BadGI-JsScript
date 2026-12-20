@@ -76,11 +76,13 @@ function initOverlay(bgiVersion) {
 async function showOverlay(opts) {
   if (!enabled) return false;
   try {
+    if (typeof htmlMask.pollAll === "undefined") throw new Error("缺少 htmlMask.pollAll");
     winId = htmlMask.show('assets/overlay.html', 'auto-story-overlay');
     if (!winId) { enabled = false; return false; }
 
     // 等 HTML 侧脚本就绪（onMessage 挂载后回一条 /ready）
-    try { await htmlMask.receive(winId, 5000); } catch (e) { /* 超时不阻塞 */ }
+    const ready = await htmlMask.receive(winId, 5000);
+    if (!ready) throw new Error("等待面板就绪超时");
 
     startedAt = Date.now();
     curStatus = (opts && opts.status) || 'running';
@@ -96,8 +98,7 @@ async function showOverlay(opts) {
     return true;
   } catch (e) {
     log.warn('显示运行面板失败: ' + (e && e.message));
-    winId = null;
-    enabled = false;
+    disposeOverlay();
     return false;
   }
 }
@@ -111,6 +112,10 @@ function disposeOverlay() {
   } catch (e) { /* 静默 */ }
   winId = null;
   enabled = false;
+  textInputFocused = pickerCancelled = abandonRequest = false;
+  switchRequest = null;
+  startLineRequest = 0;
+  resetPickerCache();
 }
 
 /** 收信 + 投递：收取面板消息，并投递热键产生的面板指令 */
@@ -176,6 +181,8 @@ function sendProcessList(processes, current) {
 
 /** 重置运行时间基准（切换剧情时调用） */
 function resetElapsed() {
+  lastSentLine = null;
+  clearLoopProgress();
   startedAt = Date.now();
 }
 
@@ -183,8 +190,8 @@ function resetElapsed() {
 function sendCurrentLine(instr) {
   if (!alive() || !instr) return;
   const raw = instr.raw || formatInstr(instr);
-  if (raw === lastSentLine) return;      // 去重，减少通信量
-  lastSentLine = raw;
+  if (instr.line + raw === lastSentLine) return;      // 去重，减少通信量
+  lastSentLine = instr.line + raw;
   send('/line', {
     line: raw,
     lineNo: instr.line || 0
@@ -296,9 +303,9 @@ function consumeStartLine() {
   return r;
 }
 
-/** 是否存在有效的起始行请求（> 1 才算） */
+/** 是否存在有效的起始行请求（从 1 开始） */
 function hasStartLine() {
-  return startLineRequest > 1;
+  return startLineRequest > 0;
 }
 
 /** 是否存在需要中断当前剧情流程的请求（切换 或 放弃） */
@@ -337,7 +344,7 @@ const keySubscribers = [];
 function getSharedKeyHook() {
   if (sharedHook) return sharedHook;
   try {
-    if (typeof KeyMouseHook !== 'function') return null;
+    if (typeof KeyMouseHook === 'undefined') return null;
     sharedHook = new KeyMouseHook();
     sharedHook.OnKeyDown(function (key) {
       // 先复制再遍历：订阅者在回调里注销自己是常见操作
@@ -348,7 +355,7 @@ function getSharedKeyHook() {
     return sharedHook;
   } catch (e) {
     log.warn('创建按键钩子失败: ' + (e && e.message));
-    sharedHook = null;
+    disposeSharedKeyHook();
     return null;
   }
 }
@@ -488,7 +495,7 @@ async function waitWhileInteracting() {
   log.info('运行面板：脚本已暂停，面板可点击（再按 K 继续）');
 
   // 阶段二：等待用户退出；期间保持收信，切换请求也能立即打断
-  while (interactPause && !switchRequest) {
+  while (interactPause && alive() && !hasInterruptRequest() && !pickerCancelled) {
     pumpAndBeat();
     await sleep(100);
   }
@@ -535,7 +542,7 @@ function initKeyHook() {
 
     /* 输入框聚焦时（如剧情搜索框）不响应 N/K 热键，
        否则打字会误触发最小化 / 退出交互模式。 */
-    if (textInputFocused) {
+    if (textInputFocused || !alive()) {
       dbg('输入框聚焦中，忽略热键: ' + k);
       return;
     }
@@ -565,6 +572,7 @@ function initKeyHook() {
 
   // 启动兜底「收信」定时器
   startFlushTimer();
+  return true;
 }
 
 /** 注销 overlay 的按键回调（不销毁共享钩子，main.js 的暂停键还要用） */
@@ -656,12 +664,12 @@ function buildPickerView(cwd) {
     folders: folders.map((p) => ({ name: baseName(p), path: p })),
     files: files.map((p) => {
       const name = baseName(p);
-      const selectable = isProcessFile(name);
+      const selectable = isProcessFile(name) && cwd !== PICKER_ROOT;
       return {
         name: name,
         path: p,
         selectable: selectable,
-        label: selectable ? processLabel(p) : '',
+        label: selectable ? pickerProcesses.find(item => item.path === p)?.name : '',
       };
     }),
   };
@@ -687,6 +695,10 @@ function countPickerProcesses() {
     }
   }
   found.sort((a, b) => String(a.name).localeCompare(String(b.name), 'zh-CN'));
+  const names = new Set(found.map(item => item.name));
+  if (names.size !== found.length) {
+    for (const item of found) item.name = dirOf(item.path).slice(PICKER_ROOT.length + 1);
+  }
   return found;
 }
 
@@ -714,6 +726,7 @@ function openPicker(current) {
   if (!alive()) return false;
   /* 记录当前剧情名，HTML 侧渲染时据此打上「当前」标记 */
   if (typeof current === 'string') curProcess = current;
+  interactPause = true;
   const ok = send('/openPicker', { current: current || '' });
   if (ok) log.info('已请求打开剧情选择页' + (current ? ('（当前：' + current + '）') : ''));
   return ok;
@@ -733,9 +746,9 @@ function handleHtmlMessage(raw) {
     if (data.name) {
       switchRequest = data.name;
       // 可选：从第几行开始（真实文件行号）。0 / 缺省 = 从头执行
-      startLineRequest = Number(data.startLine) > 1 ? Number(data.startLine) : 0;
+      startLineRequest = Number.isInteger(data.startLine) && data.startLine > 0 ? Number(data.startLine) : 0;
       log.info('收到切换请求: ' + data.name +
-        (startLineRequest > 1 ? ('（从第 ' + startLineRequest + ' 行开始）') : '') +
+        (startLineRequest > 0 ? ('（从第 ' + startLineRequest + ' 行开始）') : '') +
         '（将在当前指令结束后生效）');
       send('/status', { status: 'running' });
       // 若正处于交互模式（脚本已暂停），立即退出暂停以便切换生效
@@ -813,7 +826,13 @@ function pumpMessages() {
   } catch (e) { /* 静默 */ }
 }
 
+export function getProcesses() {
+  if (!pickerProcesses) pickerProcesses = countPickerProcesses();
+  return pickerProcesses;
+}
+
 export {
+  alive,
   initOverlay,
   showOverlay,
   disposeOverlay,

@@ -48,7 +48,10 @@ export function parseRepeatableArgs(raw) {
     return result;
   }
 
-  const tokens = text.split(/\s+/).filter(Boolean);
+  // 普通文件名可以带空格，循环参数从 .json 后开始。
+  const match = text.match(/^(.+\.json)(?:\s+(.*))?$/i);
+  const tokens = match ? [match[1], ...(match[2] ? match[2].split(/\s+/) : [])] : text.split(/\s+/);
+  if (tokens.length === 2 && tokens[1] === '0') return { ...result, path: tokens[0], maxCount: 0 };
   result.path = tokens[0];
 
   // 格式 1：只有路径名

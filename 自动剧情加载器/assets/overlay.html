@@ -1051,7 +1051,8 @@ html,body{
         sel = { name: el.getAttribute('data-name'), path: el.getAttribute('data-path') || '' };
       }
     }
-    if (!sel) { closeSettings(); setInteractive(false); return; }
+    if (!sel) return;
+    S.forcedPicker = false;
     sendToJs('/switch', { name: sel.name });
     closeSettings();
     setInteractive(false);
@@ -1130,7 +1131,7 @@ html,body{
   });
   // 点击设置窗口外的空白 → 退出交互模式
   $('mask').addEventListener('mousedown', function (e) {
-    if (e.target === $('mask')) { closeSettings(); setInteractive(false); }
+    if (e.target === $('mask')) $('btnCancel').click();
   });
 
 
@@ -1162,6 +1163,7 @@ html,body{
       if (it.line === S.linePickSel && sel) { okRow = true; break; }
     }
     if (!okRow) return;
+    S.forcedPicker = false;
     sendToJs('/switch', { name: S.linePickName, startLine: S.linePickSel });
     /* 确认后才两层一起关，此时退出交互模式 */
     closeLinePicker();
@@ -1253,6 +1255,10 @@ html,body{
       // seq <= lastToggleSeq：重复投递，忽略
     } else if (url === '/interactive') {
       S.interactive = !!data.enabled;
+      if (!S.interactive && $('mask').classList.contains('show')) {
+        closeLinePicker();
+        $('btnCancel').click();
+      }
     } else if (url === '/mode') {
       // 持续运行模式开关（JS 侧 setPersistentMode 推送）
       S.persistent = !!data.persistent;
