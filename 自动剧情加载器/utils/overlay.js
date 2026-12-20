@@ -40,7 +40,9 @@ let textInputFocused = false;
 
 /** 比较版本号：a >= b 返回 true */
 function versionAtLeast(a, b) {
-  const pa = String(a || '0').split(/[.\-+]/);
+  // 同一数字版本的正式版晚于预发布版。
+  if (String(a).replace(/^v/, '') === String(b).split('-')[0]) return true;
+  const pa = String(a || '0').replace(/^v/, '').split(/[.\-+]/);
   const pb = String(b || '0').split(/[.\-+]/);
   for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
     const x = parseInt(pa[i] || '0', 10) || 0;
@@ -82,7 +84,7 @@ async function showOverlay(opts) {
 
     // 等 HTML 侧脚本就绪（onMessage 挂载后回一条 /ready）
     const ready = await htmlMask.receive(winId, 5000);
-    if (!ready) throw new Error("等待面板就绪超时");
+    if (!ready || JSON.parse(ready).url !== "/ready") throw new Error("等待面板就绪超时");
 
     startedAt = Date.now();
     curStatus = (opts && opts.status) || 'running';
@@ -535,14 +537,14 @@ let overlayKeyHandler = null;
 
 function initKeyHook() {
   if (!enabled) return;
-  if (overlayKeyHandler) return;            // 已注册，避免重复
+  if (overlayKeyHandler) return true;            // 已注册，避免重复
 
   overlayKeyHandler = function (key) {
     const k = normKeyName(key);
 
     /* 输入框聚焦时（如剧情搜索框）不响应 N/K 热键，
        否则打字会误触发最小化 / 退出交互模式。 */
-    if (textInputFocused || !alive()) {
+    if (textInputFocused || !alive() || (curStatus === "paused" && k === normKeyName(settings.pause))) {
       dbg('输入框聚焦中，忽略热键: ' + k);
       return;
     }

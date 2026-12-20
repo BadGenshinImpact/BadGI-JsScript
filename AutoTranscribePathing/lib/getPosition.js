@@ -26,7 +26,7 @@ async function findCorrectMapType() {
 }
 
 export async function getPlayerPosition(lastPosition,cachedMapType) {
-    if (lastPosition) {
+    if (lastPosition && !settings.keepDensePath) {
         //log.info(`使用上次的位置进行局部匹配: ${lastPosition.x}, ${lastPosition.y}`);
         // 优先使用缓存的地图类型进行局部匹配
         if (cachedMapType) {
@@ -49,7 +49,7 @@ export async function getPlayerPosition(lastPosition,cachedMapType) {
 
     if (cachedMapType) {
         try {
-            const pos = await genshin.getPositionFromMap(cachedMapType);
+            const pos = settings.keepDensePath ? await genshin.getPositionFromMap(cachedMapType, 0) : await genshin.getPositionFromMap(cachedMapType);
             return { position: pos, map: cachedMapType };
         } catch (e) {
             log.error(`在地图 ${cachedMapType} 上获取坐标失败: ${e}`);
@@ -59,7 +59,7 @@ export async function getPlayerPosition(lastPosition,cachedMapType) {
     } else {
         // 如果所有地图都失败了，最后尝试一次默认调用
         try {
-            const pos = await genshin.getPositionFromMap();
+            const pos = settings.keepDensePath ? await genshin.getPositionFromMap("Teyvat", 0) : await genshin.getPositionFromMap();
             return { position: pos, map: 'Teyvat' }; // 假设默认是提瓦特
         } catch (e) {
             log.error(`默认获取坐标失败: ${e}`);

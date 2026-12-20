@@ -8,55 +8,56 @@ export function distance(a, b) {
 
 // 计算点到线段的距离
 function pointLineDistance(point, start, end) {
-    if (start.x === end.x && start.y === end.y) {
-        return distance(point, start);
-    } else {
-        const n = Math.abs(
-            (end.x - start.x) * (start.y - point.y) -
-            (start.x - point.x) * (end.y - start.y)
-        );
-        const d = Math.sqrt(
-            Math.pow(end.x - start.x, 2) + Math.pow(end.y - start.y, 2)
-        );
-        return n / d;
-    }
+    const dx = end.x - start.x;
+    const dy = end.y - start.y;
+    const lengthSquared = dx * dx + dy * dy;
+    if (!lengthSquared) return distance(point, start);
+    const projection = ((point.x - start.x) * dx + (point.y - start.y) * dy) / lengthSquared;
+    const t = Math.max(0, Math.min(1, projection));
+    return Math.hypot(point.x - start.x - t * dx, point.y - start.y - t * dy);
 }
 
-// RDP算法实现 - 简化路径点
+// 在折返点和动作边界分段，避免共线往返被合并。迭代简化避免长路线递归溢出。
 function rdp(points, epsilon) {
-    if (points.length <= 2) {
-        return points;
-    }
-
-    let dmax = 0;
-    let index = 0;
-
+    if (points.length <= 2) return points;
+    const keep = new Set([0, points.length - 1]);
+    const ranges = [];
+    let first = 0;
     for (let i = 1; i < points.length - 1; i++) {
-        const d = pointLineDistance(points[i], points[0], points[points.length - 1]);
-        if (d > dmax) {
-            index = i;
-            dmax = d;
+        const a = points[i - 1], b = points[i], c = points[i + 1];
+        const turn = (b.x - a.x) * (c.x - b.x) + (b.y - a.y) * (c.y - b.y);
+        if (turn < 0 || b.action || b.optimize === false || b.type === "target" ||
+            b.type === "teleport" || b.state !== a.state || b.state !== c.state) {
+            keep.add(i);
+            ranges.push([first, i]);
+            first = i;
         }
     }
-
-    if (dmax >= epsilon) {
-        const firstPart = rdp(points.slice(0, index + 1), epsilon);
-        const secondPart = rdp(points.slice(index), epsilon);
-        return [...firstPart.slice(0, -1), ...secondPart];
-    } else {
-        return [points[0], points[points.length - 1]];
+    ranges.push([first, points.length - 1]);
+    while (ranges.length) {
+        const [start, end] = ranges.pop();
+        let max = 0, split = -1;
+        for (let i = start + 1; i < end; i++) {
+            const error = pointLineDistance(points[i], points[start], points[end]);
+            if (error > max) { split = i; max = error; }
+        }
+        if (split >= 0 && max >= epsilon) {
+            keep.add(split);
+            ranges.push([start, split], [split, end]);
+        }
     }
+    return points.filter((_, i) => keep.has(i));
 }
 
 // 处理收集到的路径数据
-export async function processTrackData(trackData, MOVE_STATE, MOVE_MODES) {
+export async function processTrackData(trackData, MOVE_STATE, MOVE_MODES, keepDensePath = false) {
     log.info("开始处理路径数据...");
     
     // 0. 先扩展攀爬段前后缓冲，避免提前结束攀爬导致卡死
     extendClimbSegments(trackData, MOVE_STATE, MOVE_MODES);
     
     // 1. 优化点，保留关键点（飞/游起止点；攀爬仅保留起止点，强制保留 optimize=false 的点）
-    optimizePathPoints(trackData, MOVE_STATE);
+    if (!keepDensePath) optimizePathPoints(trackData, MOVE_STATE);
     
     // 2. 再分配移动模式与动作（飞/攀/游/正常）
     processMoveModes(trackData, MOVE_STATE, MOVE_MODES);
@@ -131,16 +132,7 @@ function processMoveModes(trackData, MOVE_STATE, MOVE_MODES) {
     const positions = trackData.positions;
     if (!positions || positions.length === 0) return;
   
-    // 重置动作，保留将要重新计算的移动模式
-    for (const pos of positions) {
-      if(pos.optimize === false){
-      }
-      else{
-      pos.action = "";
-      }
-      // 不强制清空 move_mode，稍后仅为未设置的点赋值
-    }
-  
+    // 保留已有动作，仅在飞行结束且没有其他动作时补收翼。
     // 先处理飞行/游泳/攀爬分段
     let i = 0;
     while (i < positions.length) {
@@ -151,7 +143,7 @@ function processMoveModes(trackData, MOVE_STATE, MOVE_MODES) {
         let end = i;
         while (end + 1 < positions.length && positions[end + 1].state === MOVE_STATE.FLY) end++;
         for (let k = i; k <= end; k++) positions[k].move_mode = MOVE_MODES.FLY;
-        positions[end].action = "stop_flying";
+        if (!positions[end].action) positions[end].action = "stop_flying";
         i = end + 1;
         continue;
       }
@@ -217,22 +209,14 @@ function optimizePathPoints(trackData, MOVE_STATE) {
     log.info("优化路径点...");
     
     if (trackData.positions.length > 2) {
-      const originalPoints = trackData.positions.map((p, index) => ({
-        index: index,
-        x: p.x,
-        y: p.y,
-        state: p.state
-      }));
+      const originalPoints = trackData.positions.map((p, index) => ({ ...p, index }));
       const epsilon = 1.0; 
       
-      const pointsForRdp = originalPoints.map(p => ({ x: p.x, y: p.y }));
-      const simplifiedPoints = rdp(pointsForRdp, epsilon);
+      const simplifiedPoints = rdp(originalPoints, epsilon);
       
       log.info(`路径点优化: 从${originalPoints.length}个点简化为${simplifiedPoints.length}个点`);
       
-      let keptIndices = simplifiedPoints.map(sp => {
-        return originalPoints.findIndex(op => op.x === sp.x && op.y === sp.y);
-      }).filter(idx => idx !== -1);
+      let keptIndices = simplifiedPoints.map(point => point.index);
   
       const segments = [];
       let segStart = 0;
@@ -261,7 +245,8 @@ function optimizePathPoints(trackData, MOVE_STATE) {
   
       // 强制保留被标记为不可优化的点（剧情点、攀爬扩展缓冲点）
       for (let idx = 0; idx < trackData.positions.length; idx++) {
-        if (trackData.positions[idx].optimize === false && !keptIndices.includes(idx)) {
+        const point = trackData.positions[idx];
+        if ((point.optimize === false || point.action || point.type === "target" || point.type === "teleport") && !keptIndices.includes(idx)) {
           keptIndices.push(idx);
         }
       }

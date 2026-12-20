@@ -1,4 +1,10 @@
 [
+    {
+        "name": "keepDensePath",
+        "type": "checkbox",
+        "label": "保留细密路径点（楼梯及狭窄转角，不简化路线）",
+        "default": false
+    },
   {
     "name": "questName",
     "type": "input-text",

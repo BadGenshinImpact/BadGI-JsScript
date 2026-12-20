@@ -58,6 +58,6 @@
   {
     "name": "xiaoxitongzhi",
     "type": "checkbox",
-    "label": "启用消息通知(详见瑞德米)"
+    "label": "启用消息通知（需在 BetterGI 中授权）"
   }
 ]

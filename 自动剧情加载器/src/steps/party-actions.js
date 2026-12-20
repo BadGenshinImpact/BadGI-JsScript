@@ -258,8 +258,7 @@ export async function switchPartyCharacters(data, teamState) {
   const args = data.trim().split(/\s+/);
   if (args[0] === "原来队伍") {
     if (!teamState.originalTeam || teamState.originalTeam.length === 0) {
-      log.warn("未记录原始队伍，无法恢复");
-      return;
+      throw new Error("断点中未记录原始队伍，无法恢复");
     }
     log.info("开始恢复原始队伍");
     if (!await switchToCharacters(teamState.originalTeam)) throw new Error("恢复原始队伍失败");
@@ -268,6 +267,7 @@ export async function switchPartyCharacters(data, teamState) {
   } else {
     if (!teamState.originalTeam) {
       teamState.originalTeam = Array.from(getAvatars() || []);
+      if (!teamState.originalTeam.length) throw new Error("无法识别原始队伍");
       log.info(`记录原始队伍: ${teamState.originalTeam.join(", ")}`);
     }
     if (!await switchToCharacters(args.slice(0, MAX_PARTY_SIZE))) throw new Error("切换队伍成员失败");

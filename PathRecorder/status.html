@@ -1,0 +1,726 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <style>
+        :root {
+            --genshin-gold: #ece5d8;
+            --genshin-active: #ffc107;
+            --genshin-text: #3b4354;
+            --genshin-bg: rgba(236, 229, 216, 0.95);
+            --genshin-dark: #3b4354;
+        }
+
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+
+        html, body {
+            margin: 0; padding: 0;
+            width: auto; height: auto;
+            overflow: visible;
+            background: transparent;
+            font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif;
+            user-select: none;
+            color: var(--genshin-text);
+        }
+
+        .hidden { display: none; }
+
+        /* ===== Full Mode (default) ===== */
+        .hud-container {
+            display: grid;
+            grid-template-columns: minmax(120px, auto) minmax(100px, auto) minmax(160px, auto);
+            gap: 8px;
+            background: var(--genshin-bg);
+            padding: 8px;
+            border-radius: 8px;
+            border: 1.5px solid rgba(255, 255, 255, 0.6);
+            box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
+            backdrop-filter: blur(10px);
+            width: auto; height: auto;
+            max-width: 520px;
+            position: fixed; top: 5px; left: 5px;
+        }
+
+        .hud-card {
+            background: rgba(255, 255, 255, 0.4);
+            border: 1px solid rgba(0, 0, 0, 0.05);
+            border-radius: 6px;
+            padding: 6px;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+
+        .circle-container {
+            flex: 1;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 0;
+        }
+
+        .circle-status {
+            aspect-ratio: 1 / 1;
+            width: 85%;
+            max-width: 100px;
+            border-radius: 50%;
+            border: 2px solid var(--genshin-dark);
+            position: relative;
+            background: radial-gradient(circle, rgba(255,255,255,0.8) 0%, rgba(200,200,200,0.1) 100%);
+            overflow: hidden;
+        }
+
+        #pathCanvas {
+            position: absolute;
+            top: 0; left: 0;
+            width: 100%; height: 100%;
+            border-radius: 50%;
+        }
+
+        .recording-dot {
+            width: 6px; height: 6px;
+            background: #ff4d4d;
+            border-radius: 50%;
+            animation: pulse 1.5s infinite;
+            flex-shrink: 0;
+        }
+
+        @keyframes pulse {
+            0%   { transform: scale(1);   opacity: 1; }
+            50%  { transform: scale(1.3); opacity: 0.6; }
+            100% { transform: scale(1);   opacity: 1; }
+        }
+
+        .key-item {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            background: rgba(255,255,255,0.6);
+            margin-bottom: 4px;
+            padding: 4px 8px;
+            border-radius: 4px;
+            font-size: 11px;
+        }
+
+        .key-item.active {
+            border-left: 4px solid var(--genshin-active);
+            background: white;
+        }
+
+        .key-cap {
+            background: var(--genshin-dark);
+            color: var(--genshin-gold);
+            padding: 1px 3px;
+            border-radius: 3px;
+            font-size: 9px;
+            font-weight: bold;
+            margin-right: 5px;
+        }
+
+        .diamond {
+            width: 7px; height: 7px;
+            background: #bdc3c7;
+            transform: rotate(45deg);
+        }
+        .diamond.active {
+            background: var(--genshin-active);
+            box-shadow: 0 0 5px var(--genshin-active);
+        }
+
+        .step-list {
+            flex: 1;
+            overflow-y: auto;
+            scrollbar-width: thin;
+            margin-top: 3px;
+            max-height: 180px;
+        }
+
+        .step-item {
+            font-size: 10px;
+            padding: 3px 5px;
+            border-bottom: 1px solid rgba(0,0,0,0.05);
+            display: flex;
+            justify-content: space-between;
+        }
+
+        #taskNameInput {
+            background: transparent;
+            border: none;
+            border-bottom: 1px dashed rgba(0,0,0,0.2);
+            text-align: center;
+            font-weight: bold;
+            font-size: 11px;
+            width: 100%;
+            outline: none;
+            color: var(--genshin-text);
+        }
+
+        #taskNameInput:focus { border-bottom-color: var(--genshin-active); }
+
+        .icon-btn {
+            background: #e5e7eb;
+            border: none;
+            border-radius: 4px;
+            padding: 3px 6px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .icon-btn:hover { background: #d1d5db; }
+        .icon-btn svg { width: 14px; height: 14px; fill: var(--genshin-text); }
+
+        /* Settings panel */
+        .settings-panel {
+            display: none;
+            position: absolute;
+            top: 100%;
+            right: 0;
+            margin-top: 4px;
+            background: var(--genshin-bg);
+            border: 1px solid rgba(0,0,0,0.1);
+            border-radius: 8px;
+            padding: 10px 14px;
+            box-shadow: 0 4px 16px rgba(0,0,0,0.15);
+            z-index: 100;
+            min-width: 180px;
+        }
+        .settings-panel.open { display: block; }
+        .settings-panel label {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 12px;
+            cursor: pointer;
+            white-space: nowrap;
+        }
+        .settings-panel input[type="checkbox"] {
+            width: 14px;
+            height: 14px;
+            cursor: pointer;
+        }
+
+        .hotkey-hint {
+            font-size: 8px;
+            margin-left: 2px;
+            opacity: 0.6;
+        }
+
+        * { scrollbar-width: none; }
+        ::-webkit-scrollbar { width: 0; height: 0; }
+        .step-list::-webkit-scrollbar { width: 2px; }
+        .step-list::-webkit-scrollbar-thumb { background: rgba(0,0,0,0.12); border-radius: 10px; }
+        .step-list::-webkit-scrollbar-track { background: transparent; }
+        .step-list { scrollbar-width: thin; }
+
+        .recording-dot.inactive {
+            background: #9ca3af;
+            animation: none;
+        }
+        .status-pill { display: none; }
+
+        /* Minimized action buttons: hidden in full mode */
+        .minimized-actions { display: none; }
+
+        /* Init overlay */
+        #initOverlay {
+            position: fixed;
+            top: 0; left: 0;
+            width: 100%; height: 100%;
+            background: var(--genshin-bg);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-direction: column;
+            z-index: 1000;
+        }
+        #initOverlay.hidden { display: none; }
+        .init-spinner {
+            width: 40px; height: 40px;
+            border: 4px solid rgba(59,67,84,0.2);
+            border-top-color: var(--genshin-dark);
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        /* ===== Minimized Mode ===== */
+        .hud-container.minimized {
+            display: flex;
+            align-items: flex-start;
+            gap: 10px;
+            background: transparent;
+            border: none;
+            box-shadow: none;
+            backdrop-filter: none;
+            padding: 8px;
+            border-radius: 0;
+            width: fit-content;
+            height: fit-content;
+            transform: scale(var(--min-scale, 1));
+            transform-origin: top left;
+        }
+
+        .hud-container.minimized .section-left {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 0;
+            position: relative;
+        }
+
+        .hud-container.minimized .circle-container { flex: none; }
+
+        .hud-container.minimized .circle-status {
+            width: 110px;
+            max-width: 110px;
+            background: radial-gradient(circle, rgba(255,255,255,0.04) 0%, rgba(200,200,200,0.04) 100%);
+        }
+
+        .hud-container.minimized .section-info { display: none; }
+
+        .hud-container.minimized .status-pill {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            background: rgba(236, 229, 216, 0.6);
+            border-radius: 16px;
+            padding: 3px 10px;
+            font-size: 11px;
+            font-weight: bold;
+            position: absolute;
+            bottom: 0;
+            left: 50%;
+            transform: translateX(-50%);
+        }
+
+        .hud-container.minimized .section-keys {
+            background: transparent;
+            border: none;
+            padding: 0;
+        }
+
+        .hud-container.minimized .card-header { display: none !important; }
+
+        .hud-container.minimized .key-item {
+            background: rgba(236, 229, 216, 0.6);
+            border-radius: 16px;
+            padding: 4px 10px;
+            margin-bottom: 4px;
+            border-left: none;
+        }
+
+        .hud-container.minimized .key-item.active {
+            border-left: none;
+            background: rgba(255, 193, 7, 0.6);
+        }
+
+        .hud-container.minimized .diamond { display: none; }
+
+        .hud-container.minimized .minimized-actions { display: block; }
+        .hud-container.minimized .minimized-actions .key-item { cursor: pointer; }
+
+        .hud-container.minimized .section-log {
+            display: flex !important;
+            flex-direction: column;
+            gap: 0;
+            height: auto;
+            overflow: hidden;
+        }
+        .hud-container.minimized .section-log .hud-card {
+            background: rgba(236, 229, 216, 0.6);
+            border-radius: 10px;
+            padding: 6px 8px;
+        }
+        .hud-container.minimized .section-log .hud-card > div:first-child { display: none; }
+        .hud-container.minimized .section-log .step-list { max-height: 120px; }
+    </style>
+</head>
+
+<body>
+    <!-- Init overlay -->
+    <div id="initOverlay">
+        <div class="init-spinner"></div>
+        <div style="font-size:12px;margin-top:12px;color:#4b5563;">正在初始化...</div>
+    </div>
+
+    <div class="hud-container" id="hudContainer">
+        <!-- Column 1: Map + Status -->
+        <div class="section-left" style="display:flex;flex-direction:column;height:100%;">
+            <div class="circle-container">
+                <div class="circle-status" id="canvasArea">
+                    <canvas id="pathCanvas"></canvas>
+                </div>
+            </div>
+
+            <!-- Minimized mode: compact status pill -->
+            <div class="status-pill">
+                <div id="recordDotMini" class="recording-dot inactive"></div>
+                <span id="coordsMini" style="white-space:nowrap;">---, ---</span>
+            </div>
+
+            <!-- Full mode: info section -->
+            <div class="section-info" style="text-align:center;margin-top:4px;padding-bottom:4px;">
+                <div style="font-size:8px;color:#9ca3af;text-transform:uppercase;letter-spacing:0.1em;">Coordinates</div>
+                <div id="currentCoords" style="font-size:0.85rem;font-weight:700;">---, ---</div>
+                <div style="display:flex;align-items:center;justify-content:center;gap:3px;margin-top:2px;">
+                    <div id="recordDot" class="recording-dot hidden"></div>
+                    <span id="recordStatus" style="display:inline-block;font-size:7px;font-weight:700;padding:1px 6px;background:#e5e7eb;border-radius:9999px;">IDLE</span>
+                </div>
+                <div style="border-top:1px solid #e5e7eb;padding-top:6px;margin-top:6px;">
+                    <div style="font-size:7px;color:#9ca3af;margin-bottom:2px;">任务名</div>
+                    <input type="text" id="taskNameInput" value="" placeholder="等待初始化...">
+                </div>
+            </div>
+        </div>
+
+        <!-- Column 2: Key Bindings -->
+        <div class="hud-card section-keys">
+            <div class="card-header" style="font-size:11px;font-weight:700;margin-bottom:12px;border-bottom:1px solid #d1d5db;padding-bottom:4px;display:flex;justify-content:space-between;align-items:center;position:relative;">
+                <span style="font-size:10px;">功能控制 [KEYS]</span>
+                <div style="display:flex;gap:4px;align-items:center;">
+                    <button class="icon-btn" onclick="toggleSettings(event)" title="设置">
+                        <svg viewBox="0 0 24 24"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 00.12-.61l-1.92-3.32a.49.49 0 00-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.48.48 0 00-.48-.41h-3.84a.48.48 0 00-.48.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 00-.59.22L2.74 8.87a.48.48 0 00.12.61l2.03 1.58c-.05.3-.07.62-.07.94s.02.64.07.94l-2.03 1.58a.49.49 0 00-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.48-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6A3.6 3.6 0 1115.6 12 3.6 3.6 0 0112 15.6z"/></svg>
+                    </button>
+                    <button class="icon-btn" onclick="exportData()" title="导出">
+                        <svg viewBox="0 0 24 24"><path d="M5 4v2h14V4H5zm0 10h4v6h6v-6h4l-7-7-7 7z"/></svg>
+                    </button>
+                </div>
+                <div id="settingsPanel" class="settings-panel">
+                    <label>
+                        <input type="checkbox" id="chkOptimizePath" onchange="toggleOptimizePath()" checked>
+                        优化路径
+                    </label>
+                </div>
+            </div>
+            <div id="keyBindings" style="flex:1;overflow-y:auto;"></div>
+
+            <!-- Minimized mode: restore button -->
+            <div class="minimized-actions">
+                <div class="key-item" onclick="toggleMinimize()">
+                    <div style="display:flex;align-items:center;">
+                        <span class="key-cap">0</span>
+                        <span style="font-size:11px;font-weight:500;">恢复窗口</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Column 3: Log -->
+        <div class="section-log" style="display:flex;flex-direction:column;gap:12px;height:100%;overflow:hidden;">
+            <div class="hud-card" style="flex:1;">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+                    <span style="font-size:9px;font-weight:700;">日志 (Log)</span>
+                    <button class="icon-btn" onclick="undo()" title="撤销">
+                        <svg viewBox="0 0 24 24"><path d="M12.5 8c-2.65 0-5.05.98-6.9 2.6L2 7v9h9l-3.62-3.62c1.39-1.16 3.16-1.88 5.12-1.88 3.54 0 6.55 2.31 7.6 5.5l2.37-.78C21.08 11.03 17.15 8 12.5 8z"/></svg>
+                    </button>
+                </div>
+                <div id="stepList" class="step-list"></div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const MAP_UNIT = 40;
+
+        let isInitialized = false;
+        let isMinimized = false;
+
+        let state = {
+            isRecording: false,
+            taskName: "",
+            currentCoords: { x: 0, y: 0 },
+            keys: [],
+            steps: [],
+            pathPoints: [],
+            isMinimized: false
+        };
+
+        function sendAction(data) {
+            window.chrome.webview.postMessage(JSON.stringify({ url: '/action', data }));
+        }
+        let lastPathPointsCount = 0;
+
+        // htmlMask message handler - receives state updates from JS
+        if (window.htmlMask) {
+            window.htmlMask.onMessage = function(message) {
+                if (message.url === '/updateState') {
+                    try {
+                        var data = typeof message.data === 'string' ? JSON.parse(message.data) : message.data;
+                        // htmlMask may wrap data one extra level
+                        if (data && typeof data === 'object' && !data.isRecording && !data.taskName) {
+                            data = typeof data.data === 'string' ? JSON.parse(data.data) : (data.data || data);
+                        }
+                        if (data) updateState(data);
+                    } catch (e) { console.error('updateState parse error:', e); }
+                }
+            };
+        }
+
+        // Minimized mode scaling: measure content at scale=1, then scale to fit viewport
+        function updateMinScale() {
+            const container = document.getElementById('hudContainer');
+            // 先重置为 1 以测量自然尺寸
+            container.style.setProperty('--min-scale', 1);
+            void container.offsetHeight; // 强制回流
+            const contentW = container.offsetWidth;
+            const contentH = container.offsetHeight;
+            if (contentW <= 0 || contentH <= 0) return;
+            // 按宽高分别计算缩放比，取较小值确保铺满一边且不溢出另一边
+            const scale = Math.min(window.innerWidth / contentW, window.innerHeight / contentH);
+            container.style.setProperty('--min-scale', scale);
+        }
+
+        // Path drawing - current position at center, fixed scale
+        function drawPath() {
+            const canvas = document.getElementById('pathCanvas');
+            const container = document.getElementById('canvasArea');
+            if (!canvas || !container) return;
+
+            const rect = container.getBoundingClientRect();
+            const size = Math.min(rect.width, rect.height);
+            if (size <= 0) return;
+            canvas.width = size;
+            canvas.height = size;
+
+            const ctx = canvas.getContext('2d');
+            ctx.clearRect(0, 0, size, size);
+
+            const cx = size / 2;
+            const cy = size / 2;
+            const points = state.pathPoints || [];
+
+            if (points.length < 1) return;
+
+            const current = points[points.length - 1];
+            const scale = (size * 0.4) / MAP_UNIT;
+
+            // Coordinate mapping: negate (trail shows opposite of movement direction)
+            const toCanvas = (p) => ({
+                x: cx - (p.x - current.x) * scale,
+                y: cy - (p.y - current.y) * scale
+            });
+
+            // Path lines
+            if (points.length > 1) {
+                ctx.beginPath();
+                ctx.strokeStyle = 'rgba(59, 67, 84, 0.5)';
+                ctx.lineWidth = 2;
+                ctx.lineCap = 'round';
+                ctx.lineJoin = 'round';
+
+                const first = toCanvas(points[0]);
+                ctx.moveTo(first.x, first.y);
+                for (let i = 1; i < points.length; i++) {
+                    const p = toCanvas(points[i]);
+                    ctx.lineTo(p.x, p.y);
+                }
+                ctx.stroke();
+            }
+
+            // Draw points with gradient colors
+            for (let i = 0; i < points.length - 1; i++) {
+                const p = points[i];
+                const cp = toCanvas(p);
+                const progress = i / Math.max(1, points.length - 1);
+
+                if (p.type === 'teleport') {
+                    ctx.save();
+                    ctx.translate(cp.x, cp.y);
+                    ctx.rotate(Math.PI / 4);
+                    ctx.fillStyle = '#ffc107';
+                    ctx.fillRect(-4, -4, 8, 8);
+                    ctx.strokeStyle = 'white';
+                    ctx.lineWidth = 1;
+                    ctx.strokeRect(-4, -4, 8, 8);
+                    ctx.restore();
+                } else if (i === 0) {
+                    ctx.beginPath();
+                    ctx.arc(cp.x, cp.y, 4, 0, Math.PI * 2);
+                    ctx.fillStyle = '#22c55e';
+                    ctx.fill();
+                    ctx.strokeStyle = 'white';
+                    ctx.lineWidth = 1;
+                    ctx.stroke();
+                } else {
+                    const gray = Math.floor(180 - progress * 100);
+                    ctx.beginPath();
+                    ctx.arc(cp.x, cp.y, 2.5, 0, Math.PI * 2);
+                    ctx.fillStyle = `rgb(${gray},${gray},${gray})`;
+                    ctx.fill();
+                }
+            }
+        }
+
+        // External update entry
+        function updateState(newState) {
+            if (!isInitialized && newState.keys && newState.keys.length > 0) {
+                isInitialized = true;
+                document.getElementById('initOverlay').classList.add('hidden');
+            }
+
+            const pathChanged = newState.pathPoints &&
+                               newState.pathPoints.length !== lastPathPointsCount;
+
+            // Handle minimize state change
+            if (newState.isMinimized !== undefined && newState.isMinimized !== isMinimized) {
+                isMinimized = newState.isMinimized;
+                document.getElementById('hudContainer').classList.toggle('minimized', isMinimized);
+                if (isMinimized) updateMinScale();
+                setTimeout(() => drawPath(), 50);
+            }
+
+            state = { ...state, ...newState };
+            if (pathChanged) lastPathPointsCount = state.pathPoints.length;
+            render(pathChanged);
+        }
+
+        function escapeAttr(str) {
+            return str.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        }
+
+        function render(forceDrawPath = false) {
+            if (!isInitialized) return;
+
+            const coordsText = `${state.currentCoords.x.toFixed(1)}, ${state.currentCoords.y.toFixed(1)}`;
+            document.getElementById('currentCoords').innerText = coordsText;
+            document.getElementById('coordsMini').innerText = coordsText;
+
+            const taskInput = document.getElementById('taskNameInput');
+            if (document.activeElement !== taskInput) taskInput.value = state.taskName;
+
+            // Sync settings
+            if (state.optimizePath !== undefined) {
+                document.getElementById('chkOptimizePath').checked = state.optimizePath;
+                document.getElementById('chkOptimizePath').disabled = !!state.dense;
+            }
+
+            // Recording status
+            const statusEl = document.getElementById('recordStatus');
+            const dotEl = document.getElementById('recordDot');
+            const dotMiniEl = document.getElementById('recordDotMini');
+
+            if (state.isRecording) {
+                statusEl.innerText = 'REC';
+                statusEl.style.backgroundColor = '#ef4444';
+                statusEl.style.color = 'white';
+                dotEl.classList.remove('hidden');
+                dotMiniEl.classList.remove('inactive');
+            } else {
+                statusEl.innerText = 'STOP';
+                statusEl.style.backgroundColor = '#6b7280';
+                statusEl.style.color = 'white';
+                dotEl.classList.add('hidden');
+                dotMiniEl.classList.add('inactive');
+            }
+
+            // Key bindings
+            document.getElementById('keyBindings').innerHTML = state.keys.map(k => `
+                <div class="key-item ${k.active ? 'active' : ''}">
+                    <div style="display:flex;align-items:center;">
+                        <span class="key-cap">${k.key}</span>
+                        <span style="font-size:11px;font-weight:500;">${k.label}</span>
+                    </div>
+                    <div class="diamond ${k.active ? 'active' : ''}"></div>
+                </div>
+            `).join('');
+
+            // Step list
+            if (state.steps !== render.lastStepsRef) {
+                const isNew = render.lastStepsRef !== null && state.steps.length > (render.lastStepsRef ? render.lastStepsRef.length : 0);
+                render.lastStepsRef = state.steps;
+                const stepListEl = document.getElementById('stepList');
+                stepListEl.innerHTML = state.steps.map(s => `
+                    <div class="step-item">
+                        <div style="flex:1;min-width:0;padding-right:8px;">
+                            <div style="font-weight:700;color:#1f2937;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer;"
+                                 data-id="${s.id}" data-name="${escapeAttr(s.name)}" onclick="renameStepEl(this)">
+                                ${getIcon(s.type)} ${escapeAttr(s.name)}
+                            </div>
+                            <div style="font-size:8px;color:#6b7280;">
+                                ${formatCoords(s.start)} -> ${formatCoords(s.end)}
+                            </div>
+                        </div>
+                        <div style="flex-shrink:0;cursor:pointer;font-size:14px;line-height:1;" onclick="deleteStep(${s.id})">x</div>
+                    </div>
+                `).join('');
+                if (isNew) stepListEl.scrollTop = stepListEl.scrollHeight;
+            }
+
+            if (forceDrawPath || state.pathPoints.length !== render.lastPathCount) {
+                render.lastPathCount = state.pathPoints.length;
+                drawPath();
+            }
+        }
+        render.lastStepsRef = null;
+        render.lastPathCount = 0;
+
+        function getIcon(type) {
+            if (type === 'move' || type === 'path') return '🏃';
+            if (type === 'fight') return '⚔️';
+            if (type === 'ocr' || type === 'dialogue') return '💬';
+            return '📄';
+        }
+
+        function formatCoords(c) {
+            if (!c) return '0,0';
+            if (Array.isArray(c)) return `${c[0]},${c[1]}`;
+            return `${c.x},${c.y}`;
+        }
+
+        document.getElementById('taskNameInput').addEventListener('change', e => {
+            sendAction({ type: 'update_task_name', name: e.target.value });
+        });
+
+        function deleteStep(id) {
+            sendAction({ type: 'delete_step', id: id });
+        }
+
+        function renameStepEl(el) {
+            const id = Number(el.dataset.id);
+            const oldName = el.dataset.name;
+            const name = prompt('修改步骤名称:', oldName);
+            if (name && name !== oldName) {
+                sendAction({ type: 'rename_step', id: id, newName: name });
+            }
+        }
+
+        function toggleSettings(e) {
+            e.stopPropagation();
+            document.getElementById('settingsPanel').classList.toggle('open');
+        }
+
+        function toggleOptimizePath() {
+            sendAction({ type: 'toggle_optimize_path' });
+        }
+
+        // 点击面板外部关闭设置
+        document.addEventListener('click', (e) => {
+            const panel = document.getElementById('settingsPanel');
+            if (panel.classList.contains('open') && !panel.contains(e.target)) {
+                panel.classList.remove('open');
+            }
+        });
+
+        function undo() {
+            sendAction({ type: 'undo' });
+        }
+
+        function toggleMinimize() {
+            sendAction({ type: 'toggle_minimize' });
+        }
+
+        function exportData() {
+            sendAction({ type: 'export' });
+        }
+
+        window.addEventListener('resize', () => {
+            if (isMinimized) updateMinScale();
+            drawPath();
+        });
+    </script>
+</body>
+
+</html>

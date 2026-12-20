@@ -1,4 +1,5 @@
 import * as panel from "../../utils/overlay.js";
+import { releaseKeys } from "../steps/key-commands.js";
 import { switchPartyIfNeeded } from "../steps/switch-party.js";
 import { initRealtimeTriggers, disableAllRealtimeTriggers, restoreTriggers } from "../common/realtime-triggers.js";
 import { loadAndParseProcessFile, listScriptLines, fromLine } from "../flow/parser.js";
@@ -126,6 +127,7 @@ export async function Main() {
       } catch (error) {
         if (!panel.hasInterruptRequest()) reportFailure(name + " 执行失败 " + error.message);
       } finally {
+        releaseKeys();
         disableAllRealtimeTriggers();
       }
       const abandoned = panel.consumeAbandonRequest();

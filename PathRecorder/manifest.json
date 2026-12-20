@@ -1,0 +1,21 @@
+{
+    "manifest_version": 1,
+    "name": "路径录制工具",
+    "version": "1.1",
+    "bgi_version": "0.60.2-alpha.3",
+    "description": "集成了HTML HUD与键鼠控制的高级路径录制工具",
+    "tags": [
+        "工具",
+        "录制"
+    ],
+    "authors": [
+        {
+            "name": "User",
+            "link": ""
+        }
+    ],
+    "saved_files": ["process/"],
+    "allow_js_notification": true,
+    "settings_ui": "settings.json",
+    "main": "main.js"
+}

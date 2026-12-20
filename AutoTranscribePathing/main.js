@@ -85,7 +85,7 @@ async function recordPosition() {
 
       //log.info(`地图类型: ${currentMapType}`);
 
-      if (lastposition && Opt.distance({x: position.X, y: position.Y}, lastposition) < 1) {
+      if (lastposition && Opt.distance({x: position.X, y: position.Y}, lastposition) < (settings.keepDensePath ? 0.2 : 1)) {
         if(testMode) log.debug("位置未变化，跳过");
         return;
       }
@@ -181,7 +181,7 @@ async function main() {
 
   const initialPointType = startType === "传送点" ? "teleport" : "path";
   if (isInMainUI()) {
-    const { position, map } = await getPlayerPosition();
+    const { position, map } = await getPlayerPosition(null, currentMapType);
     if (position) {
         lastposition = { x: position.X, y: position.Y };
         if (map) {
@@ -216,7 +216,7 @@ async function main() {
     await recordPosition();
     await sleep(200); // 每0.2秒录制一次
   }
-  await Opt.processTrackData(trackData, MOVE_STATE, MOVE_MODES); // 处理收集到的路径数据
+  await Opt.processTrackData(trackData, MOVE_STATE, MOVE_MODES, settings.keepDensePath); // 处理收集到的路径数据
   await saveTrackData();
 
   if (needStoryTip) {
@@ -246,4 +246,4 @@ async function main() {
 
 }
 
-main();
+await main();

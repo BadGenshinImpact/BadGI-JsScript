@@ -6,7 +6,8 @@ export async function waitForPauseKey(reason, instruction = {}, context = {}) {
   if (!key) throw new Error("请先配置暂停键");
   const name = (context.processPath || "").replace(/^process[\\/]/, "").replace(/[\\/]process\.json$/i, "");
   const line = instruction.line ? "第 " + instruction.line + " 行" : "步骤 " + ((context.currentIndex ?? 0) + 1);
-  const message = [name, line, instruction.raw || instruction.type, reason, "按 " + key + " 继续"]
+  const detail = instruction.type === "暂停" && instruction.raw ? "" : reason;
+  const message = [name, line, instruction.raw || instruction.type, detail, "按 " + key + " 继续"]
     .filter(Boolean).join("\n").slice(0, 500);
   await interruptibleSleep(1000);
   const before = String(settings.pauseBeforeKey || "").trim();

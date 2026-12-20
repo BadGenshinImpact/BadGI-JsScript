@@ -37,6 +37,7 @@ export async function loadAndParseProcessFile(processPath) {
       return false;
     }
   } catch (jsonError) {
+    if (/^\s*\[\s*["{\]]/.test(processContent)) throw new Error("JSON 流程格式错误 " + jsonError.message);
     // 非 JSON 时尝试扩展的简单格式脚本
     try {
       const simpleScript = parseExtendedSimpleScript(processContent);
