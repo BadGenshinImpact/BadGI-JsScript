@@ -174,6 +174,9 @@ export function parseExtendedSimpleScript(content) {
       case "提示":
         pushInstr("提示", arg);
         break;
+      case "发送通知":
+        pushInstr("发送通知", arg);
+        break;
       case "键鼠脚本":
         pushInstr("键鼠脚本", arg);
         break;
@@ -182,6 +185,9 @@ export function parseExtendedSimpleScript(content) {
         break;
       case "交互":
         pushInstr("交互", arg);
+        break;
+      case "选择选项":
+        pushInstr("选择选项", arg);
         break;
       case "等待返回主界面": {
         // 仅接受正数秒；缺省或非法值按默认秒数处理
@@ -214,6 +220,10 @@ export function parseExtendedSimpleScript(content) {
         pushInstr("自动拾取", arg);
         break;
       }
+      case "自动剧情": {
+        pushInstr("自动剧情", arg);
+        break;
+      }
       case "切换":
         pushInstr("切换", arg);
         break;
@@ -231,6 +241,9 @@ export function parseExtendedSimpleScript(content) {
         break;
       case "点击文字":
         pushInstr("点击文字", arg);
+        break;
+      case "传送":
+        pushInstr("传送", arg);
         break;
       case "返回主界面":
         pushInstr("返回主界面", null);

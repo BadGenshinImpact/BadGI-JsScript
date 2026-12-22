@@ -21,6 +21,53 @@ const BLOCK_INTERVAL_MS = 500;
 
 import { snapshotTriggers } from "../common/realtime-triggers.js";
 import { safePoint, interruptibleSleep } from "../common/control.js";
+import { isInMainUI } from "../common/main-ui.js";
+import { isMapUiOpen } from "../steps/teleport.js";
+
+// 激进策略不确定是否会引发衍生问题，暂不暴露到设置页，先写死为 false；
+const vGuardTestMode = false;
+// 按 V 后的豁免期：期间即使块头仍没识别到，也不会再次按 V（等 V 的追踪显示/地图关闭动画生效）
+const V_PRESS_EXEMPT_MS = 1000;
+let vPressExemptUntil = 0;
+
+// 识别不到块头时按 V 触发追踪的兜底守卫：
+// - 默认（vGuardTestMode 关闭）：按 V 后 600ms 检测大地图，若被打开则 ESC 关闭并加 1s 豁免期；
+// - 测试模式（vGuardTestMode 开启）：仅按 V，不做大地图检测；并行检测主界面并 ESC 恢复
+//   由调用方在第一次识别前通过 startVGuard 启动，全程覆盖直到匹配到块头。
+export async function pressVWithGuard() {
+  if (Date.now() < vPressExemptUntil) {
+    return;
+  }
+  keyPress("V");
+  if (vGuardTestMode) {
+    return;
+  }
+  await sleep(600);
+  if (isMapUiOpen()) {
+    log.info("按 V 后打开了大地图，自动关闭并进入 1s 豁免期");
+    keyPress("VK_ESCAPE");
+    vPressExemptUntil = Math.max(vPressExemptUntil, Date.now() + V_PRESS_EXEMPT_MS);
+  }
+}
+
+// 测试模式专用：并行持续检测主界面，不在主界面则 ESC 关闭，直到调用返回的 stop 函数停止；
+// 非测试模式返回 null，调用方无需判断开关。
+export function startVGuard() {
+  if (!vGuardTestMode) return null;
+  let stop = false;
+  (async () => {
+    while (!stop) {
+      if (!isInMainUI()) {
+        keyPress("VK_ESCAPE");
+        vPressExemptUntil = Math.max(vPressExemptUntil, Date.now() + V_PRESS_EXEMPT_MS);
+        await sleep(400);
+      } else {
+        await sleep(300);
+      }
+    }
+  })();
+  return () => { stop = true; };
+}
 
 export function shouldCommitBlock(previous, recognized, completed) {
   return Boolean(completed && previous && recognized && recognized !== previous);
@@ -111,13 +158,16 @@ export async function executeSimpleScriptFlow(simpleScript, processPath, resumeR
     await safePoint();
     await genshin.returnMainUi();
     let recognized = null;
+    // 任务描述识别不到时按 V 触发追踪；按 V 后若误开大地图，自动 ESC 关闭并短暂豁免，避免反复打开
+    const stopVGuard = startVGuard();
     for (let i = 0; i < DESC_DETECT_ATTEMPTS; i++) {
       await safePoint();
       recognized = await detectCurrentDesc();
       if (recognized) break;
-      keyPress("V");
+      await pressVWithGuard();
       await interruptibleSleep(DESC_RETRY_INTERVAL_MS);
     }
+    if (stopVGuard) stopVGuard();
 
     let block = defaultBlock;
     if (!recognized) {

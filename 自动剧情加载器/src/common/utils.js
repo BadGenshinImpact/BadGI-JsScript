@@ -2,16 +2,38 @@
 // 依赖：log / captureGameRegion / RecognitionObject / file。
 
 /**
+ * 创建以 1920×1080 为参考画布的 OCR 识别对象，由宿主自动换算到当前截图分辨率。
+ * 宿主不支持参考画布属性时回退为按当前坐标直接创建。
+ * @param {{X: number, Y: number, WIDTH: number, HEIGHT: number}} region 1920×1080 基准下的识别区域
+ * @returns {Object} OCR 识别对象
+ */
+export function makeReferenceOcrRo({ X, Y, WIDTH, HEIGHT }) {
+  try {
+    const cv = typeof OpenCvSharp !== "undefined" ? OpenCvSharp : null;
+    if (cv && cv.OpenCvSharp && cv.OpenCvSharp.Size && cv.OpenCvSharp.Rect) {
+      const ro = RecognitionObject.Ocr(0, 0, 0, 0);
+      ro.ReferenceImageSize = new cv.OpenCvSharp.Size(1920, 1080);
+      ro.ReferenceBoundingBox = new cv.OpenCvSharp.Rect(X, Y, WIDTH, HEIGHT);
+      return ro;
+    }
+  } catch (error) {
+    log.warn("创建参考画布 OCR 区域失败，回退为直接坐标: {error}", error.message);
+  }
+  return RecognitionObject.Ocr(X, Y, WIDTH, HEIGHT);
+}
+
+/**
  * 在指定区域内做 OCR，返回识别到的文本区域列表。
+ * 区域坐标统一按 1920×1080 参考画布描述，支持任意截图分辨率。
  * 出错时记录日志并返回空列表 { count: 0 }。
- * @param {{X: number, Y: number, WIDTH: number, HEIGHT: number}} region 识别区域
+ * @param {{X: number, Y: number, WIDTH: number, HEIGHT: number}} region 1920×1080 基准下的识别区域
  * @returns {Promise<Object>} 文本区域列表（含 count 与按索引访问的项）
  */
 export async function easyOCR({ X, Y, WIDTH, HEIGHT }) {
   let captureRegion = null;
   try {
-    // 创建OCR识别对象
-    const locationOcrRo = RecognitionObject.Ocr(X, Y, WIDTH, HEIGHT);
+    // 创建OCR识别对象；使用参考画布自动适配当前分辨率
+    const locationOcrRo = makeReferenceOcrRo({ X, Y, WIDTH, HEIGHT });
 
     // 截图识别；返回的 Region 列表不含 Mat，可在 finally 释放截图
     captureRegion = captureGameRegion();

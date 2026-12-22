@@ -7,21 +7,105 @@ import { processKeyPress } from "../steps/key-commands.js";
 import { processWaitMainUI } from "../steps/timers.js";
 import { executeAutoTalk } from "../steps/dialog-processor.js";
 import { autoNavigateToIcon } from "../steps/navigator.js";
-import { interactWithTarget, clickAtCoordinates, clickByImageMatch, clickByOcrText, returnToMainUI } from "../steps/ui-actions.js";
+import { interactWithTarget, clickAtCoordinates, clickByImageMatch, clickByOcrText, returnToMainUI, resolveProcessImagePath } from "../steps/ui-actions.js";
 import { switchPartyCharacters, switchPartyByName, switchCharacterBodyType, processSwitchRole } from "../steps/party-actions.js";
 import { processAutoTask } from "../steps/auto-task.js";
 import { processDialogStep } from "../steps/dialog-step.js";
 import { waitForPauseKey } from "../steps/pause.js";
-import { setRealtimeTrigger } from "../common/realtime-triggers.js";
+import { setRealtimeTrigger, snapshotTriggers, restoreTriggers } from "../common/realtime-triggers.js";
 import { DEFAULT_WAIT_MS } from "../common/constants.js";
 
 import { safePoint, interruptibleSleep } from "../common/control.js";
 import { sendCurrentLine } from "../../utils/overlay.js";
 import { patrolStep } from "../steps/patrol-step.js";
+import { runTeleportInstruction } from "../steps/teleport.js";
 import { runRepeated } from "./repeat.js";
 
 const TIME_ADJUST_FILE = "Data/time.json";
 const TIME_ADJUST_LEAD_MS = 1000;
+
+/**
+ * 解析 `注入` 指令的扩展文件：优先流程文件同目录，找不到再回退脚本根目录。
+ * 拒绝 `..`、绝对路径与盘符，避免扩展读取流程包外文件。
+ * @param {string} processPath 流程文件路径
+ * @param {string} rawPath 指令中的扩展相对路径
+ * @returns {string} 实际读取的扩展路径
+ */
+function resolveInjectionExtension(processPath, rawPath) {
+  const rel = String(rawPath || "").trim();
+  if (isUnsafeExtensionPath(rel)) throw new Error("注入 不允许的扩展路径: " + rel);
+  const normalized = rel.replace(/\\/g, "/").replace(/^\.\//, "");
+  const withExt = /\.js$/i.test(normalized) ? normalized : normalized + ".js";
+  const dir = String(processPath || "").replace(/\\/g, "/").replace(/[^/]*$/, "");
+  const candidates = [];
+  if (dir) candidates.push(dir + withExt);
+  if (!candidates.includes(withExt)) candidates.push(withExt);
+  for (const candidate of candidates) {
+    try {
+      if (file.isExists(candidate)) return candidate;
+    } catch (e) {}
+  }
+  throw new Error(`注入 未找到扩展文件: ${rel}（已尝试：${candidates.join("、")}）`);
+}
+
+/** 判断扩展路径是否越界（路径穿越、绝对路径、Windows 盘符）。 */
+function isUnsafeExtensionPath(rel) {
+  return /\.\./u.test(rel) || /^[/\\]/u.test(rel) || /^[A-Za-z]:/u.test(rel);
+}
+
+/**
+ * 解析 `注入` 的扩展路径与可选参数。
+ * 以 `.js` 作为路径结束标记，支持路径内含空格；带参数时必须显式写出 `.js`。
+ * 未写 `.js` 时按旧版把整段数据当作路径，由 resolveInjectionExtension 自动补后缀。
+ * @param {string} processPath 流程文件路径
+ * @param {*} data 指令原始数据
+ * @returns {{extensionPath: string, args: Array<string>}}
+ */
+function parseInjectionInstructionInput(processPath, data) {
+  const raw = String(data ?? "").trim();
+  if (!raw) throw new Error("未指定扩展文件");
+
+  const boundary = /\.js(?=\s|$)/gi;
+  let match;
+  while ((match = boundary.exec(raw)) !== null) {
+    const rawPath = raw.slice(0, match.index + match[0].length);
+    const rest = raw.slice(match.index + match[0].length).trim();
+    try {
+      return {
+        extensionPath: resolveInjectionExtension(processPath, rawPath),
+        args: rest ? rest.split(/\s+/).filter(Boolean) : [],
+      };
+    } catch (e) {
+      // 该 .js 边界不是有效路径，继续尝试后面的边界
+    }
+  }
+
+  // 兼容旧版：省略 .js 且无参数的整段路径
+  return {
+    extensionPath: resolveInjectionExtension(processPath, raw),
+    args: [],
+  };
+}
+
+/**
+ * 构造注入扩展上下文：参数、流程目录与资源解析。
+ * 图片模板与内置「图像匹配」共用 assets/ 优先、流程根目录回退的约定。
+ * @param {Array<string>} args 指令中扩展路径之后的参数
+ * @param {string} processPath 流程文件路径
+ * @returns {Object} 传给 pluginMethod(ctx) 的上下文
+ */
+function buildInjectionContext(args, processPath) {
+  const dir = String(processPath || "").replace(/\\/g, "/").replace(/[^/]*$/, "");
+  const resourceDir = dir;
+  const assetDir = resourceDir ? resourceDir.replace(/\/+$/, "") + "/assets/" : "assets/";
+  return {
+    args,
+    processPath: String(processPath || ""),
+    resourceDir,
+    assetDir,
+    resolveImage: (imagePath) => processPath ? resolveProcessImagePath(String(processPath), String(imagePath)) : String(imagePath)
+  };
+}
 
 /**
  * 执行一条流程指令。
@@ -44,12 +128,14 @@ export async function executeInstruction(instruction, context) {
         await eval(String(data));
         break;
       }
-      const path = String(data || "").trim().replace(/^[\\/]/, "");
-      if (!path) throw new Error("未指定扩展文件");
-      const source = file.readTextSync(/\.js$/i.test(path) ? path : path + ".js");
+      const { extensionPath, args } = parseInjectionInstructionInput(context && context.processPath, data);
+      const source = file.readTextSync(extensionPath);
+      log.info("注入扩展: {path}，参数: {args}", extensionPath, args.length ? args.join(" ") : "（无）");
       // 在同一词法作用域内获取插件入口，避免模块严格模式丢失函数声明。
       const plugin = eval(source + "\n;pluginMethod");
-      if (!await plugin()) await waitForPauseKey("插件未完成", instruction, context);
+      if (typeof plugin !== "function") throw new Error(`注入 扩展未导出 pluginMethod 函数: ${extensionPath}`);
+      const injectionContext = buildInjectionContext(args, context && context.processPath);
+      if (!await plugin(injectionContext)) await waitForPauseKey("插件未完成", instruction, context);
       break;
     }
     case "巡逻对话":
@@ -73,6 +159,31 @@ export async function executeInstruction(instruction, context) {
     case "交互":
       await interactWithTarget(data);
       break;
+    case "选择选项": {
+      // 参数：目标文本 [轮数]；末尾纯数字作为可选轮数，默认 50 轮
+      const raw = String(data ?? "").trim();
+      let target = raw;
+      let rounds = 50;
+      const m = raw.match(/^(.*?)\s+(\d+)$/);
+      if (m) {
+        target = m[1].trim();
+        rounds = parseInt(m[2], 10);
+      }
+      if (!target) {
+        log.warn("选择选项缺少目标文本");
+        break;
+      }
+      log.info("选择选项: {target}，最多 {rounds} 轮", target, rounds);
+      // 执行期间清空后台自动任务，结束后（含异常/取消）恢复原启用状态与配置
+      const triggerSnapshot = snapshotTriggers();
+      try {
+        dispatcher.ClearAllTriggers();
+        await genshin.chooseTalkOption(target, rounds, false);
+      } finally {
+        restoreTriggers(triggerSnapshot);
+      }
+      break;
+    }
     case "等待返回主界面":
       await processWaitMainUI(data);
       break;
@@ -90,6 +201,16 @@ export async function executeInstruction(instruction, context) {
     case "提示": {
       if (data) {
         log.info("提示: {data}", data);
+      }
+      break;
+    }
+    case "发送通知": {
+      if (data) {
+        log.info("发送通知: {data}", data);
+        if (settings.xiaoxitongzhi) notification.send(String(data));
+        else log.info("未启用消息通知，通知未发送");
+      } else {
+        log.warn("发送通知内容为空");
       }
       break;
     }
@@ -115,6 +236,14 @@ export async function executeInstruction(instruction, context) {
         setRealtimeTrigger("autoPick", false);
       } else {
         setRealtimeTrigger("autoPick", true);
+      }
+      break;
+    case "自动剧情":
+      // 只切换自动剧情本身，不影响自动拾取/自动吃药
+      if (data === "关闭") {
+        setRealtimeTrigger("autoSkip", false);
+      } else {
+        setRealtimeTrigger("autoSkip", true);
       }
       break;
     case "任务完成":
@@ -156,6 +285,9 @@ export async function executeInstruction(instruction, context) {
       break;
     case "返回主界面":
       await returnToMainUI();
+      break;
+    case "传送":
+      await runTeleportInstruction(data);
       break;
     default:
       log.warn("未实现的指令类型: {type}", type);
