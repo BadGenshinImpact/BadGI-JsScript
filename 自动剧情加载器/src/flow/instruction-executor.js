@@ -77,8 +77,8 @@ export async function executeInstruction(instruction, context) {
       await processWaitMainUI(data);
       break;
     case "追踪图标": {
-      const iconType = data || "Bigmap";
-      await autoNavigateToIcon(iconType);
+      // 完整参数交给 autoNavigateToIcon 解析：图标类型、目标文本、超时、脱出距离
+      await autoNavigateToIcon(data || "Bigmap");
       break;
     }
     case "追踪委托": {
