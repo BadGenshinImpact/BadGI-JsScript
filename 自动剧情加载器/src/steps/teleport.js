@@ -6,10 +6,10 @@ import { isInMainUI, paimonMenuRo, exitBtnRo } from "../common/main-ui.js";
 import { processWaitMainUI } from "./timers.js";
 
 // ---------------- 传送并行等待（数据里带「并行」时启用） ----------------
-// genshin.tp 不支持 JS 传入取消令牌，内部用全局令牌且自带 60s 完成等待；
-// 传到位后宿主只认左上角「派蒙菜单」图标，落在话事处等显示「退出」的区域会一直等到 60s 才抛错。
-// 并行模式保留原生调用不变，另起只读截图状态机：看到大地图 → 回到主界面/对话并稳定一段
-// 时间（稳定窗口同时用于确认原生 API 没有立即报错）后，不再等待原生 Promise，直接继续流程。
+// genshin.tp 不支持 JS 传入取消令牌
+// 传到位后宿主只认左上角「派蒙菜单」图标，落在特殊剧情界面这种左上角是退出键区域会一直等到 60s 才抛错。
+// 并行模式保留原生调用不变，另起只读截图状态机：看到大地图 → 回到主界面/对话并稳定一段时间
+//（稳定窗口同时用于确认原生 API 没有立即报错）后，不再等待原生 Promise，直接继续流程。
 // 原生 Promise 仍挂 catch 并登记到 pendingTeleports，脚本结束前统一 await 收尾。
 const TELEPORT_PARALLEL = {
   pollIntervalMs: 200,
@@ -74,12 +74,10 @@ const talkIconDetector = (() => {
   };
 })();
 
-// 一次截图同时判定主界面/对话/地图；只读截图，不产生任何输入。
+// 一次截图同时判定主界面/对话/地图；
 // 返回 "main" | "talk" | "map" | "other"。
 // sawMap=false 时只识别地图：在确认大地图出现之前不看主界面/对话，
 // 这样调用 tp 最初几秒即使开图键被吞、一直停在主界面也不会被误判为已到达。
-// 当前是否处于大地图界面：只凭地图边框模板判断，模板不可用时返回 false。
-// 块头流程按 V 后的界面守卫也会复用此判断，避免误把大地图当主界面。
 export function isMapUiOpen() {
   const mapChrome = mapChromeDetectors();
   if (!mapChrome) return false;
@@ -130,11 +128,11 @@ async function handleTeleportFailure(e) {
   const { type: tpErrType, msg: tpErrMsg } = teleportErrorInfo(e);
   log.error("传送异常（已兜底，不中断流程）: {type} {msg}", tpErrType, tpErrMsg);
   if (settings.xiaoxitongzhi) notification.error("传送异常（已兜底）: " + tpErrMsg);
-  // 先跑脚本层软等待（最多 3 秒，3 次 × 1 秒）：isInMainUI 会把「退出」键也算作主界面（话事处即此情况），识别到就无需原生兜底
+  // 先跑脚本层软等待（最多 3 秒，3 次 × 1 秒）：isInMainUI 会把「退出」键也算作主界面，识别到就无需原生兜底
   // 这里沿用 2.0 的 processWaitMainUI（interruptibleSleep），用户切换/放弃剧情时会被中断；不改成 1.48 的普通 sleep，避免用户已接管后继续调 returnMainUi
   await processWaitMainUI(3);
   if (!isInMainUI()) {
-    // 仍未回到主界面才调原生 returnMainUi（会 Esc 多次并点退出键），避免不必要的 8 次 Esc
+    // 仍未回到主界面才调原生 returnMainUi
     try {
       await genshin.returnMainUi();
       await sleep(500);

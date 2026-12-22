@@ -109,8 +109,6 @@ export async function clickByImageMatch(data, processPath) {
  * @returns {Promise<void>}
  */
 export async function clickByOcrText(data) {
-  // 可选尾参「超时=毫秒」/「超时 毫秒」：在超时内循环轮询识别并点击，超时后打印错误日志继续流程；
-  // 未指定超时则保持原单次识别行为（向后兼容）。
   let ocrData = String(data);
   let timeoutMs = 0;
   const tmo = /(?:^|\s)超时(?:\s*=\s*|\s+)(\d+)\s*$/u.exec(ocrData);
