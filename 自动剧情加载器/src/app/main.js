@@ -5,6 +5,7 @@ import { initRealtimeTriggers, disableAllRealtimeTriggers, restoreTriggers } fro
 import { loadAndParseProcessFile, listScriptLines, fromLine } from "../flow/parser.js";
 import { executeSimpleScriptFlow } from "../flow/simple-script-runner.js";
 import { executeUnifiedTalkProcess } from "../flow/json-flow-runner.js";
+import { settlePendingTeleports } from "../steps/teleport.js";
 
 const PICK = "在面板中选择";
 const REFRESH = "刷新剧情列表";
@@ -63,10 +64,15 @@ export async function runStory(path, startLine = 0) {
   if (!saved) await switchPartyIfNeeded(team);
   if (saved?.triggers) restoreTriggers(saved.triggers);
   else initRealtimeTriggers();
-  if (parsed.__simpleScript) {
-    return await executeSimpleScriptFlow(script, path, relative, team, settings.elementTeam || "");
+  try {
+    if (parsed.__simpleScript) {
+      return await executeSimpleScriptFlow(script, path, relative, team, settings.elementTeam || "");
+    }
+    return await executeUnifiedTalkProcess(parsed, path);
+  } finally {
+    // 并行传送提前继续后，原生 tp Promise 可能仍在等待宿主 60s 超时；流程返回前统一收尾
+    await settlePendingTeleports();
   }
-  return await executeUnifiedTalkProcess(parsed, path);
 }
 
 async function waitForSelection() {

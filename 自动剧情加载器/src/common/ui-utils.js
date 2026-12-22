@@ -3,6 +3,9 @@
 
 import { easyOCR } from "./utils.js";
 
+// 交互目标文本的默认 OCR 区域：只扫描右侧交互选项区，避免全屏扫描时命中相同文字而点错目标
+const DEFAULT_INTERACTION_OCR_REGION = { X: 964, Y: 193, WIDTH: 627, HEIGHT: 704 };
+
 /**
  * 从任务描述文本中提取人名（如“与某某对话”→“某某”）。
  * @param {string} text 任务描述文本
@@ -43,10 +46,10 @@ export function extractName(text) {
 /**
  * 在区域 OCR 结果中查找包含指定文本的目标，命中后 Alt+Click 点击。
  * @param {string} text 目标文本（包含关系）
- * @param {{X: number, Y: number, WIDTH: number, HEIGHT: number}} [region] 识别区域，默认整屏
+ * @param {{X: number, Y: number, WIDTH: number, HEIGHT: number}} [region] 识别区域，默认右侧交互区
  * @returns {Promise<boolean>} 命中并点击返回 true，否则返回 false
  */
-export async function clickTargetByText(text, region = { X: 0, Y: 0, WIDTH: 1920, HEIGHT: 1080 }) {
+export async function clickTargetByText(text, region = DEFAULT_INTERACTION_OCR_REGION) {
   try {
     const results = await easyOCR(region);
     for (let i = 0; i < results.count; i++) {

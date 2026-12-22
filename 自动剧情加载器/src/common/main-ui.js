@@ -2,7 +2,7 @@
 // 依赖：file / genshin / RecognitionObject / captureGameRegion。
 
 // 识别对象：派蒙菜单图标
-const paimonMenuRo = RecognitionObject.TemplateMatch(
+export const paimonMenuRo = RecognitionObject.TemplateMatch(
   file.ReadImageMatSync("Data/RecognitionObject/paimon_menu.png"),
   0,
   0,
@@ -10,7 +10,7 @@ const paimonMenuRo = RecognitionObject.TemplateMatch(
   genshin.width / 5.0
 );
 // 识别退出按钮
-const exitBtnRo = RecognitionObject.TemplateMatch(
+export const exitBtnRo = RecognitionObject.TemplateMatch(
   file.ReadImageMatSync("Data/RecognitionObject/exitbtn.png"),
   0,
   0,
